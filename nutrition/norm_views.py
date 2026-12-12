@@ -10,7 +10,7 @@ from django.views.decorators.http import require_POST
 from . import energy
 from .forms import NormForm
 from .models import DailyNorm
-from .planner import MIN_DAY_CALORIES
+from .planner import MAX_DAY_CALORIES, MIN_DAY_CALORIES
 from .views import MACROS, PRESETS
 
 
@@ -23,10 +23,10 @@ def suggested_preset(goal):
 def norm_plan_url(calories, goal):
     """Посилання на «Раціон» з цією нормою і підказаною пропорцією БЖВ.
 
-    Раціон нижче MIN_DAY_CALORIES не складається, тож меншу норму піднімаємо до цієї межі.
+    Раціон складається лише від MIN_DAY_CALORIES до MAX_DAY_CALORIES, тож норму поза цими межами підтягуємо до найближчої.
     """
     _, protein, fat, carbs = suggested_preset(goal)
-    query = {'calories': max(calories, MIN_DAY_CALORIES), 'protein_pct': protein, 'fat_pct': fat, 'carbs_pct': carbs}
+    query = {'calories': min(max(calories, MIN_DAY_CALORIES), MAX_DAY_CALORIES), 'protein_pct': protein, 'fat_pct': fat, 'carbs_pct': carbs}
     return f"{reverse('planner')}?{urlencode(query)}"
 
 
@@ -66,6 +66,8 @@ def norm_view(request):
             'planner_url': norm_plan_url(result['target'], goal),
             'below_planner_minimum': result['target'] < MIN_DAY_CALORIES,
             'min_day_calories': MIN_DAY_CALORIES,
+            'above_planner_maximum': result['target'] > MAX_DAY_CALORIES,
+            'max_day_calories': MAX_DAY_CALORIES,
         })
     return render(request, 'nutrition/norm.html', context)
 

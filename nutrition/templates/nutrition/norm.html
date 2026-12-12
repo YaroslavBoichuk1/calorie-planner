@@ -29,6 +29,9 @@
         {% if below_planner_minimum %}
         <p class="norm-note-light">Раціон складаємо щонайменше на {{ min_day_calories }} ккал на день, тож кнопка нижче відкриє його з {{ min_day_calories }} ккал.</p>
         {% endif %}
+        {% if above_planner_maximum %}
+        <p class="norm-note-light">Раціон складаємо щонайбільше на {{ max_day_calories }} ккал на день: більше вийшли б нереально великі порції. Кнопка нижче відкриє його з {{ max_day_calories }} ккал.</p>
+        {% endif %}
         <div class="norm-actions">
             <a class="btn btn-accent" href="{{ planner_url }}">Скласти раціон</a>
             {% if user.is_authenticated %}

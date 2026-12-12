@@ -2258,9 +2258,21 @@ class CalorieNormPageTests(TestCase):
         self.assertContains(response, 'href="/?calories=1200&amp;')
         self.assertContains(response, 'Менше ніж 1200 ккал на день без нагляду лікаря')
 
+    def test_norm_above_planner_maximum_opens_plan_with_maximum(self):
+        # 10×150 + 6,25×200 − 5×25 + 5 = 2630; × 1,9 = 4997; × 1,1 = 5496,7 → 5500
+        response = self.calculate(age='25', height='200', weight='150', activity='extreme', goal='gain')
+        self.assertContains(response, '5500 <span>ккал на день</span>')     # розрахунок показуємо чесно
+        self.assertContains(response, 'Раціон складаємо щонайбільше на 5000 ккал')
+        self.assertContains(response, 'href="/?calories=5000&amp;')
+
+    def test_planner_refuses_more_than_5000(self):
+        response = self.client.get(reverse('planner'), {'calories': '5050'})
+        self.assertContains(response, 'Калорії на день мають бути від 1200 до 5000.')
+        self.assertContains(self.client.get(reverse('planner')), 'max="5000"')
+
     def test_planner_refuses_less_than_1200(self):
         response = self.client.get(reverse('planner'), {'calories': '1150'})
-        self.assertContains(response, 'Калорії на день мають бути від 1200 до 10000.')
+        self.assertContains(response, 'Калорії на день мають бути від 1200 до 5000.')
         self.assertContains(self.client.get(reverse('planner')), 'min="1200"')
 
     def test_goal_panel_links_to_calculator(self):
@@ -2389,14 +2401,16 @@ class CatalogPlanQualityTests(TestCase):
                             self.assertAlmostEqual(actual, want, delta=delta)
 
     def test_big_calories_get_snacks_and_no_huge_portions(self):
-        """На 3000 ккал три прийоми важили б до 1,7 кг; з перекусами й межею — основний прийом до 1 кг, перекус до 500 г."""
+        """На 3000 ккал три прийоми важили б до 1,7 кг; з перекусами й межею — основний прийом до 1 кг, перекус до 500 г.
+        Так і на найбільших калоріях, які дозволяє раціон (MAX_DAY_CALORIES)."""
         for name, protein, fat, carbs in views.PRESETS:
-            with self.subTest(preset=name):
-                for day in self.build(protein, fat, carbs, 3000):
-                    self.assertEqual(len(day['day']), 5)
-                    for meal in day['day']:
-                        limit = planner.HARD_SNACK_GRAMS if meal['name'] in planner.SNACKS else planner.HARD_MEAL_GRAMS
-                        self.assertLessEqual(sum(item['grams'] for item in meal['meal']), limit, meal['recipe_name'])
+            for calories in (3000, planner.MAX_DAY_CALORIES):
+                with self.subTest(preset=name, calories=calories):
+                    for day in self.build(protein, fat, carbs, calories):
+                        self.assertEqual(len(day['day']), 5)
+                        for meal in day['day']:
+                            limit = planner.HARD_SNACK_GRAMS if meal['name'] in planner.SNACKS else planner.HARD_MEAL_GRAMS
+                            self.assertLessEqual(sum(item['grams'] for item in meal['meal']), limit, meal['recipe_name'])
 
     def test_week_is_varied(self):
         for name, protein, fat, carbs in views.PRESETS:
@@ -2478,10 +2492,10 @@ class SnackTests(RecipeDataMixin, TestCase):
         return build_recipe_period(Recipe.objects.prefetch_related('ingredients__product'), days_count, calories, 0.3, 0.3, 0.4)
 
     def test_schedule_depends_on_calories(self):
-        names = {calories: list(planner.day_schedule(calories)) for calories in (1200, 2199, 2200, 2799, 2800, 10000)}
+        names = {calories: list(planner.day_schedule(calories)) for calories in (1200, 2199, 2200, 2799, 2800, 5000)}
         three, four = ['Сніданок', 'Обід', 'Вечеря'], ['Сніданок', 'Обід', 'Перекус', 'Вечеря']
         five = ['Сніданок', 'Ранковий перекус', 'Обід', 'Денний перекус', 'Вечеря']
-        self.assertEqual(names, {1200: three, 2199: three, 2200: four, 2799: four, 2800: five, 10000: five})
+        self.assertEqual(names, {1200: three, 2199: three, 2200: four, 2799: four, 2800: five, 5000: five})
         for _, schedule in planner.MEAL_SCHEDULES:
             self.assertAlmostEqual(sum(schedule.values()), 1)
             self.assertLessEqual(set(schedule), set(MEAL_FLAGS))       # кожен прийом знає, які страви на нього годяться
