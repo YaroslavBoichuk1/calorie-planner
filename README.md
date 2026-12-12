@@ -100,7 +100,7 @@ nutrition/
   data/catalog.json      products and recipes, loaded with `load_catalog`
   management/commands/   load_catalog, backup_db
   templates/, static/
-  tests.py               259 tests
+  tests.py               250+ tests
 deploy.sh                one-command update on the server
 ```
 
@@ -126,7 +126,7 @@ products and recipes at `/admin/`. All other settings are described in [`.env.ex
 .venv/bin/python manage.py test nutrition
 ```
 
-259 tests cover the plan engine (macro accuracy, portion limits, variety, speed), views, accounts, rate limits, the
+250+ tests cover the plan engine (macro accuracy, portion limits, variety, speed), views, accounts, rate limits, the
 Silpo client (with mocked HTTP), the catalog and the deploy checks.
 
 ## Deployment
