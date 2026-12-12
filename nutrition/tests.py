@@ -18,7 +18,9 @@ from django.core.cache import cache
 from django.core.management import CommandError, call_command
 from django.conf import settings
 from django.core import mail
+from django.db import connection as database
 from django.test import Client, RequestFactory, SimpleTestCase, TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from . import checks, energy, login_limits, silpo, views
@@ -2575,3 +2577,23 @@ class BackupTests(SimpleTestCase):
         with tempfile.TemporaryDirectory() as folder:
             self.assertIsNone(backup_database(os.path.join(folder, 'db.sqlite3')))
             self.assertEqual(os.listdir(folder), [])
+
+
+class RecipeAdminQueryTests(RecipeDataMixin, TestCase):
+    """Список страв в адмінці: колонка «На порцію» не робить окремих запитів на кожну страву (проблема N+1)."""
+
+    def setUp(self):
+        self.make_recipes()
+        self.client.force_login(get_user_model().objects.create_superuser('admin-test', password=None))
+
+    def count_queries(self):
+        """Скільки запитів до бази робить відкриття списку страв."""
+        with CaptureQueriesContext(database) as queries:
+            self.assertEqual(self.client.get('/admin/nutrition/recipe/').status_code, 200)
+        return len(queries)
+
+    def test_query_count_does_not_grow_with_recipes(self):
+        few = self.count_queries()
+        for number in range(10):
+            self.make_recipe(f'Ще страва {number}', 30, 15, 40)
+        self.assertEqual(self.count_queries(), few)

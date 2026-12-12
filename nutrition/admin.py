@@ -28,6 +28,10 @@ class RecipeAdmin(admin.ModelAdmin):
     search_fields = ['name']
     inlines = [RecipeIngredientInline]   # продукти редагуємо прямо на сторінці страви
 
+    def get_queryset(self, request):
+        """Страви разом з інгредієнтами й продуктами: інакше колонка «На порцію» робила б кілька запитів на кожну страву."""
+        return super().get_queryset(request).prefetch_related('ingredients__product')
+
     @admin.display(description='На порцію')
     def portion_summary(self, recipe):
         """Калорії, БЖВ і вартість однієї порції — колонка в списку страв."""
