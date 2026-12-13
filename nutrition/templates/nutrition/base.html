@@ -7,13 +7,27 @@
     <title>{% block title %}Ettino{% endblock %}</title>
     <link rel="preload" href="{% static 'nutrition/fonts/onest-cyrillic.woff2' %}" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="{% static 'nutrition/style.css' %}">
+    <link rel="icon" href="{% static 'nutrition/favicon.svg' %}" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="{% static 'nutrition/apple-touch-icon.png' %}">
 </head>
 <body>
 {% with current=request.resolver_match.url_name %}
 <div class="app">
     <!-- Бокове меню: на комп'ютері -->
     <aside class="sidebar">
-        <a class="brand" href="{% url 'planner' %}?{{ plan_query }}"><span class="brand-mark" aria-hidden="true"><span></span></span>ettino</a>
+        <a class="brand" href="{% url 'planner' %}?{{ plan_query }}">
+            <!-- Логотип: напис ettino з ліній. Лінії беруть колір тексту, крапка над i — акцентна -->
+            <svg class="brand-word" viewBox="0 0 256 66" role="img" aria-label="Ettino">
+                <g fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M5 40H45A20 20 0 1 0 39.14 54.14"/>
+                    <path d="M73 8V50Q73 60 83 60M103 8V50Q103 60 113 60M63 22H115"/>
+                    <path d="M133 22V60"/>
+                    <path d="M151 20V60M151 40A20 20 0 0 1 191 40V60"/>
+                    <circle cx="229" cy="40" r="20"/>
+                </g>
+                <circle class="brand-dot" cx="133" cy="7" r="6"/>
+            </svg>
+        </a>
         <nav class="side-nav" aria-label="Розділи">
             {% include 'nutrition/_nav_links.html' %}
         </nav>

@@ -77,9 +77,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 }
 .content { flex: 1 1 auto; min-width: 0; max-width: 1240px; padding: 28px 32px 48px; }
 
-.brand { display: flex; align-items: center; gap: 10px; padding: 0 8px; font-size: 21px; font-weight: 800; letter-spacing: -0.03em; text-decoration: none; }
-.brand-mark { width: 36px; height: 36px; border-radius: 12px; background: var(--ink); display: flex; align-items: center; justify-content: center; }
-.brand-mark span { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); }
+/* Логотип: напис ettino у base.html (SVG). Висота 36 px — як у старого знака, щоб меню не зсунулось */
+.brand { display: flex; align-items: center; min-height: 36px; padding: 0 8px; color: var(--ink); }
+.brand:hover { color: var(--ink); }
+.brand-word { display: block; width: 101px; height: 26px; }
+.brand-dot { fill: var(--accent); }
 
 .side-nav { display: flex; flex-direction: column; gap: 4px; }
 .nav-link {

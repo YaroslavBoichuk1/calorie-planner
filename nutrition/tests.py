@@ -1942,6 +1942,21 @@ class PrivacyTests(TestCase):
             self.assertEqual(checks.contact_email_check(None), [])
 
 
+class BrandTests(TestCase):
+    """Логотип Ettino: напис у меню, значок вкладки й іконка для телефона."""
+
+    def test_menu_shows_logo_with_name_for_screen_readers(self):
+        html = self.client.get(reverse('planner')).content.decode()
+        self.assertIn('class="brand-word"', html)
+        self.assertIn('aria-label="Ettino"', html)
+
+    def test_tab_and_phone_icons_are_linked_and_exist(self):
+        html = self.client.get(reverse('planner')).content.decode()
+        for name in ('favicon.svg', 'apple-touch-icon.png'):
+            self.assertIn(f'nutrition/{name}', html)
+            self.assertTrue((settings.BASE_DIR / 'nutrition/static/nutrition' / name).exists(), name)
+
+
 class DeleteAccountTests(TestCase):
     """Етап 13.8: видалення акаунта разом з усіма його даними."""
     PASSWORD = 'Smachnyi-borshch-42'
