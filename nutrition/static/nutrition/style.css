@@ -473,11 +473,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 @media (max-width: 900px) {
     .sidebar { display: none; }
     .silpo-dark { display: block; }
-    .content { padding: 20px 16px 112px; }
+    /* env(safe-area-inset-*): виріз камери й смужка «додому» на iPhone, коли сайт відкрито як застосунок */
+    .content {
+        padding: calc(20px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+                 calc(112px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    }
     .page-title, .plan-title { font-size: 34px; }
     .bottom-nav {
         display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px;
-        position: fixed; left: 16px; right: 16px; bottom: 16px; z-index: 10; height: 64px; padding: 6px;
+        position: fixed; left: max(16px, env(safe-area-inset-left)); right: max(16px, env(safe-area-inset-right));
+        bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 10; height: 64px; padding: 6px;
         border-radius: 999px; background: var(--dark); box-shadow: 0 12px 32px rgba(17, 20, 18, 0.25);
     }
     .bottom-nav .nav-link {

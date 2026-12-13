@@ -1,6 +1,6 @@
 from django.urls import path
 from django.views.generic import RedirectView
-from . import account_views, norm_views, views
+from . import account_views, norm_views, pwa_views, views
 
 urlpatterns = [
     path('accounts/', account_views.account_view, name='account'),
@@ -29,4 +29,8 @@ urlpatterns = [
     path('silpo/logout/', views.silpo_logout_view, name='silpo_logout'),
     path('silpo/prices/', views.silpo_prices_view, name='silpo_prices'),
     path('silpo/cart/', views.silpo_cart_view, name='silpo_cart'),
+    # PWA: встановлення на телефон і робота без інтернету
+    path('manifest.webmanifest', pwa_views.manifest_view, name='manifest'),
+    path('sw.js', pwa_views.service_worker_view, name='service_worker'),
+    path('offline/', pwa_views.offline_view, name='offline'),
 ]

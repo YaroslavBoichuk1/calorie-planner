@@ -27,6 +27,9 @@ and fills the cart.
 - **Accounts.** Saved plans and goals, password reset by email, account deletion, a privacy page.
 - **Silpo integration.** Real prices for the shopping list, a choice of pack sizes, and adding the plan to the cart.
 - **Mobile layout.** On a phone every meal is a card that unfolds into its composition.
+- **Installable app (PWA).** The site can be added to the home screen. A service worker keeps plans and shopping
+  lists the user has opened available offline and clears them on sign-in, sign-out and account deletion.
+  Shopping list check marks also work offline: they are kept on the device and sent once the connection is back.
 
 <p>
   <img src="docs/screenshots/mobile-plan.jpg" width="260" alt="Day plan on a phone">

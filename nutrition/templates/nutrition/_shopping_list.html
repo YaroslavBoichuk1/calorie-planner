@@ -9,9 +9,9 @@
         <button type="submit" class="link-button">Зняти всі галочки</button>
     </form>
 </div>
-<ul class="shopping-list">
+<ul class="shopping-list" data-list-key="{{ list_key }}" data-owner="{% if user.is_authenticated %}{{ user.pk }}{% else %}guest{% endif %}">
     {% for row in rows %}
-    <li class="{% if row.bought %}is-bought{% endif %}">
+    <li class="{% if row.bought %}is-bought{% endif %}" data-product="{{ row.product.pk }}">
         <span class="swatch" style="background: {{ row.color }}" aria-hidden="true"></span>
         <span class="shopping-name">{{ row.product.name }}</span>
         <span class="shopping-amount num">{% if row.pieces %}{{ row.pieces }} шт{% else %}{{ row.grams|floatformat:0 }} г{% endif %}</span>

@@ -3,6 +3,7 @@ import os
 import re
 import json
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,7 @@ from urllib.parse import parse_qs, urlparse
 
 import requests
 from django.contrib.auth import get_user_model
+from django.contrib.staticfiles import finders
 from django.core.cache import cache
 from django.core.management import CommandError, call_command
 from django.conf import settings
@@ -23,7 +25,7 @@ from django.test import Client, RequestFactory, SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
-from . import checks, energy, login_limits, silpo, views
+from . import checks, energy, login_limits, pwa_views, silpo, views
 from .models import MEAL_FLAGS, BoughtList, DailyNorm, MealPlan, PlanItem, Product, Profile, Recipe, RecipeIngredient, SilpoClient
 from . import planner
 from .management.commands.backup_db import backup_database
@@ -449,6 +451,30 @@ class BoughtTests(RecipeDataMixin, TestCase):
         response = self.check(self.products['fat'], HTTP_X_REQUESTED_WITH='fetch')
         self.assertEqual(response.json(), {'ok': True})
         self.assertEqual(self.client.session['bought'][self.key], [self.products['fat'].pk])
+
+    def test_several_products_in_one_request(self):
+        """Так shopping.js відправляє галочки, поставлені без інтернету."""
+        ids = [self.products['protein'].pk, self.products['fat'].pk]
+        data = {'list_key': self.key, 'product': ids, 'bought': '1'}
+        response = self.client.post(reverse('shopping_check'), data, HTTP_X_REQUESTED_WITH='fetch')
+        self.assertEqual(response.json(), {'ok': True})
+        self.assertEqual(self.client.session['bought'][self.key], sorted(ids))
+        self.client.post(reverse('shopping_check'), {**data, 'product': ids[:1], 'bought': '0'})
+        self.assertEqual(self.client.session['bought'][self.key], ids[1:])
+
+    def test_one_request_marks_limited_number_of_products(self):
+        data = {'list_key': self.key, 'product': [str(i) for i in range(1, 501)], 'bought': '1'}
+        self.client.post(reverse('shopping_check'), data)
+        self.assertEqual(len(self.client.session['bought'][self.key]), views.MAX_CHECK_PRODUCTS)
+
+    def test_list_tells_script_its_key_and_owner(self):
+        html = self.client.get('/shopping/', {'period': 'week'}).content.decode()
+        self.assertIn(f'data-list-key="{self.key}" data-owner="guest"', html)
+        self.assertIn(f'data-product="{self.products["protein"].pk}"', html)
+        account = make_account()
+        self.client.force_login(account)
+        html = self.client.get('/shopping/', {'period': 'week'}).content.decode()
+        self.assertIn(f'data-owner="{account.pk}"', html)
 
     def test_each_plan_has_its_own_list(self):
         self.check(self.products['protein'])
@@ -1955,6 +1981,78 @@ class BrandTests(TestCase):
         for name in ('favicon.svg', 'apple-touch-icon.png'):
             self.assertIn(f'nutrition/{name}', html)
             self.assertTrue((settings.BASE_DIR / 'nutrition/static/nutrition' / name).exists(), name)
+
+
+class PwaTests(TestCase):
+    """PWA: маніфест для встановлення, service worker і сторінка «Нема інтернету»."""
+
+    def service_worker_config(self, response):
+        """Налаштування, які Django підставив у sw.js (рядок const CONFIG = {...};)."""
+        match = re.search(r'^const CONFIG = (.*);$', response.content.decode(), re.MULTILINE)
+        return json.loads(match.group(1))
+
+    def test_manifest_describes_app_and_icons_exist(self):
+        response = self.client.get(reverse('manifest'))
+        self.assertEqual(response['Content-Type'], 'application/manifest+json')
+        manifest = json.loads(response.content)
+        self.assertEqual((manifest['name'], manifest['start_url'], manifest['display']), ('Ettino', '/', 'standalone'))
+        purposes = set()
+        for icon in manifest['icons']:
+            path = finders.find(icon['src'].removeprefix(settings.STATIC_URL).lstrip('/'))
+            self.assertIsNotNone(path, icon['src'])
+            with open(path, 'rb') as file:
+                width, height = struct.unpack('>II', file.read(24)[16:24])   # розмір PNG записано в заголовку IHDR
+            self.assertEqual(f'{width}x{height}', icon['sizes'], icon['src'])
+            purposes.add(icon['purpose'])
+        self.assertEqual(purposes, {'any', 'maskable'})
+
+    def test_every_page_links_manifest_and_registers_service_worker(self):
+        html = self.client.get(reverse('planner')).content.decode()
+        self.assertIn(f'rel="manifest" href="{reverse("manifest")}"', html)
+        self.assertIn('name="theme-color"', html)
+        self.assertIn('viewport-fit=cover', html)
+        self.assertIn(f'data-service-worker="{reverse("service_worker")}"', html)
+
+    def test_service_worker_lives_in_site_root_and_is_always_rechecked(self):
+        response = self.client.get(reverse('service_worker'))
+        self.assertEqual(reverse('service_worker'), '/sw.js')
+        self.assertTrue(response['Content-Type'].startswith('application/javascript'))
+        self.assertEqual(response['Cache-Control'], 'no-cache')
+
+    def test_precached_files_exist(self):
+        """Якщо хоч одного файлу нема, браузер не встановить service worker узагалі."""
+        config = self.service_worker_config(self.client.get(reverse('service_worker')))
+        self.assertIn(config['offline'], config['precache'])
+        for url in config['precache']:
+            if url.startswith(settings.STATIC_URL) or url.startswith('/' + settings.STATIC_URL):
+                self.assertIsNotNone(finders.find(url.split(settings.STATIC_URL, 1)[1]), url)
+        self.assertEqual(self.client.get(config['offline']).status_code, 200)
+
+    def test_only_plan_pages_are_kept_offline_and_auth_clears_them(self):
+        config = self.service_worker_config(self.client.get(reverse('service_worker')))
+        self.assertIn(reverse('planner'), config['pages'])
+        self.assertIn(reverse('shopping'), config['pages'])
+        for private in ('login', 'account', 'silpo_prices', 'silpo_cart', 'password_reset'):
+            self.assertNotIn(reverse(private), config['pages'], private)
+        self.assertFalse(any(page.startswith('/admin') for page in config['pages']))
+        for name in ('login', 'logout', 'register', 'delete_account'):
+            self.assertIn(reverse(name), config['clearOn'], name)
+
+    def test_cache_version_follows_static_files(self):
+        """Інший файл стилів (на сервері — інший хеш у назві) → нова версія кешу, і старий кеш стирається."""
+        version = pwa_views.service_worker_config()['version']
+        with patch.object(pwa_views, 'PRECACHE_STATIC', pwa_views.PRECACHE_STATIC + ['nutrition/icon-192.png']):
+            self.assertNotEqual(pwa_views.service_worker_config()['version'], version)
+
+    def test_offline_page_explains_and_links_to_plan(self):
+        html = self.client.get(reverse('offline')).content.decode()
+        self.assertIn('Нема інтернету', html)
+        self.assertIn(f'href="{reverse("planner")}"', html)
+
+    def test_pwa_addresses_accept_only_reading(self):
+        with self.assertLogs('django.request', 'WARNING'):   # Django пише 405 у журнал — тут це очікувано
+            for name in ('manifest', 'service_worker', 'offline'):
+                self.assertEqual(self.client.post(reverse(name)).status_code, 405, name)
 
 
 class DeleteAccountTests(TestCase):

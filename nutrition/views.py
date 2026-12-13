@@ -44,6 +44,7 @@ MAX_VARIANT = 999999          # номер варіанта меню («Скла
 BOUGHT_KEY = 'bought'         # у сесії: що вже куплено {ключ списку: [id продуктів]}
 MAX_BOUGHT_LISTS = 10         # скільки списків гостя пам'ятаємо в сесії; найстаріші забуваємо
 MAX_ACCOUNT_BOUGHT_LISTS = 50 # скільки списків пам'ятаємо в акаунті
+MAX_CHECK_PRODUCTS = 200      # скільки продуктів можна позначити одним запитом
 GOAL_KEYS = ('period', 'days', 'calories', 'protein_pct', 'fat_pct', 'carbs_pct')   # те, що зберігається як ціль
 PERIOD_LABELS = {'day': 'День', 'week': 'Тиждень', 'custom': 'Свій'}
 SHORT_DAY_NAMES = {
@@ -513,9 +514,11 @@ def shopping_check_view(request):
         if request.POST.get('reset'):
             clear_bought(request, key)
         else:
-            product_id = parse_int(request.POST.get('product'), 0)
-            if 0 < product_id <= MAX_DB_ID:
-                set_bought(request, key, [product_id], request.POST.get('bought') == '1')
+            # Один продукт (звичайна форма) або кілька одразу (галочки, поставлені без інтернету)
+            product_ids = [parse_int(raw, 0) for raw in request.POST.getlist('product')[:MAX_CHECK_PRODUCTS]]
+            product_ids = [product_id for product_id in product_ids if 0 < product_id <= MAX_DB_ID]
+            if product_ids:
+                set_bought(request, key, product_ids, request.POST.get('bought') == '1')
     if request.headers.get('X-Requested-With') == 'fetch':
         return JsonResponse({'ok': valid_list_key(key)})
     return redirect(safe_next_url(request))
