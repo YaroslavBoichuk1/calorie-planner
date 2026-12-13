@@ -26,7 +26,7 @@ TOKEN_URL = f'{ISSUER}/token'
 REGISTER_URL = f'{ISSUER}/register'
 MCP_URL = f'{ISSUER}/mcp'
 
-CLIENT_NAME = 'Calorie Planner'
+CLIENT_NAME = 'Ettino'
 PROTOCOL_VERSION = '2025-06-18'
 REQUEST_TIMEOUT = 20      # секунд на один запит до «Сільпо»
 EXPIRY_MARGIN = 60        # оновлюємо токен за стільки секунд до кінця його дії

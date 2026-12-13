@@ -1,4 +1,6 @@
-# Racion — Calorie Planner
+# Ettino — Calorie Planner
+
+The name comes from the Italian *etto*: 100 grams, the amount Italians ask for at the deli counter.
 
 A Django web app that builds a meal plan for a daily calorie target and a protein / fat / carb split: for one day,
 a week or up to 31 days. It picks real dishes, scales every portion to the calories of its meal, and turns the plan

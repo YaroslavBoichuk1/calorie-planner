@@ -1,4 +1,4 @@
-"""Налаштування Django для «Раціону».
+"""Налаштування Django для Ettino.
 
 Усе, що відрізняється між твоїм комп'ютером і сервером, береться зі змінних середовища.
 Локально їх зручно тримати у файлі .env у корені проєкту (він не потрапляє в git; приклад — .env.example).
@@ -40,9 +40,9 @@ if not SECRET_KEY:
         raise ImproperlyConfigured('Задай DJANGO_SECRET_KEY: без нього сервер не запускається (див. .env.example).')
     SECRET_KEY = 'django-insecure-local-development-only'
 
-# Адреси сайту, наприклад: racion.example.com. Локально Django в режимі розробки й так пускає localhost.
+# Адреси сайту, наприклад: ettino.example.com. Локально Django в режимі розробки й так пускає localhost.
 ALLOWED_HOSTS = env_list('DJANGO_ALLOWED_HOSTS')
-# Звідки приймати форми через HTTPS, наприклад: https://racion.example.com
+# Звідки приймати форми через HTTPS, наприклад: https://ettino.example.com
 CSRF_TRUSTED_ORIGINS = env_list('DJANGO_CSRF_TRUSTED_ORIGINS')
 # Пошта для питань про дані — показується на сторінці приватності. Перед викладанням обов'язкова.
 CONTACT_EMAIL = os.environ.get('DJANGO_CONTACT_EMAIL', '').strip()
@@ -128,7 +128,7 @@ PASSWORD_RESET_TIMEOUT = 60 * 60
 
 # Пошта (листи для відновлення пароля). На сервері — через поштовий сервіс за SMTP (DJANGO_EMAIL_*).
 # Локально листи не відправляються, а друкуються в терміналі, де запущено сервер.
-DEFAULT_FROM_EMAIL = os.environ.get('DJANGO_FROM_EMAIL', 'Раціон <noreply@localhost>')
+DEFAULT_FROM_EMAIL = os.environ.get('DJANGO_FROM_EMAIL', 'Ettino <noreply@localhost>')
 EMAIL_HOST = os.environ.get('DJANGO_EMAIL_HOST', '')
 if EMAIL_HOST:
     EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'

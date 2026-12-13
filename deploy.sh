@@ -8,14 +8,14 @@
 #   4. робить копію бази (backup_db);
 #   5. оновлює будову бази (migrate) і каталог продуктів і страв (load_catalog);
 #   6. збирає CSS і JS (collectstatic);
-#   7. перезапускає сайт (systemd-сервіс, назва — у RACION_SERVICE, типово racion).
+#   7. перезапускає сайт (systemd-сервіс, назва — у ETTINO_SERVICE, типово ettino).
 #
 # Будь-яка помилка зупиняє скрипт: наступні кроки не виконуються.
 
 # -e: зупинитись на першій помилці; -u: помилка, якщо змінна не задана; pipefail: помилка в будь-якій частині конвеєра
 set -euo pipefail
 
-SERVICE="${RACION_SERVICE:-racion}"
+SERVICE="${ETTINO_SERVICE:-ettino}"
 
 step() { printf '\n▶ %s\n' "$1"; }
 
@@ -68,7 +68,7 @@ main() {
         sudo systemctl restart "$SERVICE"
         systemctl --no-pager --lines=0 status "$SERVICE"
     else
-        echo "Сервісу «$SERVICE» не знайшов — перезапусти gunicorn вручну (або задай RACION_SERVICE=назва)."
+        echo "Сервісу «$SERVICE» не знайшов — перезапусти gunicorn вручну (або задай ETTINO_SERVICE=назва)."
     fi
 
     printf '\n✅ Готово: %s\n' "$(git log --oneline -1)"

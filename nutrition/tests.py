@@ -1867,7 +1867,7 @@ class ProductionSettingsTests(RecipeDataMixin, TestCase):
         result = self.run_manage(
             'check', '--deploy', '--fail-level', 'WARNING',
             DJANGO_SECRET_KEY='test-' + 'x' * 60 + '-not-a-real-key-but-long-enough',
-            DJANGO_ALLOWED_HOSTS='racion.example.com', DJANGO_CSRF_TRUSTED_ORIGINS='https://racion.example.com',
+            DJANGO_ALLOWED_HOSTS='ettino.example.com', DJANGO_CSRF_TRUSTED_ORIGINS='https://ettino.example.com',
             DJANGO_BEHIND_PROXY='1', DJANGO_CONTACT_EMAIL='support@example.com', DJANGO_EMAIL_HOST='smtp.example.com',
         )
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
@@ -2039,7 +2039,7 @@ class PasswordResetTests(TestCase):
         self.assertEqual(len(mail.outbox), 1)
         message = mail.outbox[0]
         self.assertEqual(message.to, ['cook@example.com'])
-        self.assertEqual(message.subject, 'Відновлення пароля — Раціон')
+        self.assertEqual(message.subject, 'Відновлення пароля — Ettino')
         self.assertIn('Посилання діє 60 хвилин', message.body)
         self.assertNotIn('&amp;', message.body)          # текстовий лист без HTML-екранування
         self.link_from_email(message)
