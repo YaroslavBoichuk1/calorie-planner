@@ -1220,6 +1220,40 @@ class SilpoCartTests(TestCase):
             'silpo_add_cart_products', 'silpo_update_cart_products', 'silpo_update_shopping_cart',
         })
 
+    def tick(self, product):
+        """Закреслює продукт у «Покупках» тижневого раціону."""
+        self.client.post(reverse('shopping_check'), {'list_key': 'q:period=week', 'product': product.pk, 'bought': '1'})
+
+    def test_prices_page_leaves_out_ticked_products(self):
+        self.connect_browser()
+        self.tick(self.grechka)
+        connection = self.connection()
+        with patch('nutrition.views.silpo.McpConnection', return_value=connection):
+            response = self.client.get(reverse('silpo_prices'), {'period': 'week'})
+        self.assertNotContains(response, f'name="item_{self.grechka.pk}"')
+        self.assertContains(response, f'name="item_{self.chicken.pk}"')
+        searched = [query for call in self.calls_of(connection, 'silpo_find_products_batch') for query in call['products']]
+        self.assertEqual(searched, ['куряче філе'])
+
+    def test_ticks_of_another_plan_do_not_hide_products(self):
+        self.connect_browser()
+        self.client.post(reverse('shopping_check'), {'list_key': 'q:period=day', 'product': self.grechka.pk, 'bought': '1'})
+        with patch('nutrition.views.silpo.McpConnection', return_value=self.connection()):
+            response = self.client.get(reverse('silpo_prices'), {'period': 'week'})
+        self.assertContains(response, f'name="item_{self.grechka.pk}"')
+
+    def test_cart_leaves_out_ticked_products_and_removes_ones_it_added(self):
+        self.connect_browser()
+        connection = self.connection()
+        query = f'period=week&slot={SLOT_ONE["start"].replace("+", "%2B")}'
+        with patch('nutrition.views.silpo.McpConnection', return_value=connection):
+            self.client.post(reverse('silpo_cart'), {'query': query})
+            self.assertEqual(sorted(line['productId'] for line in connection.lines), ['id-cheap', 'id-chicken'])
+            self.tick(self.grechka)
+            self.client.post(reverse('silpo_cart'), {'query': query})
+        self.assertEqual([line['productId'] for line in connection.lines], ['id-chicken'])
+        self.assertEqual(list(self.client.session[silpo.ADDED_KEY]['products']), ['id-chicken'])
+
     def test_cart_button_needs_login(self):
         with patch('nutrition.views.silpo.McpConnection') as connection:
             response = self.client.post(reverse('silpo_cart'), {'query': ''})

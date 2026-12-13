@@ -663,6 +663,12 @@ def plan_params(data):
     return [(key, value) for key, value in data.items() if not key.startswith('item_') and key != 'slot']
 
 
+def silpo_shopping(request, plan_days, data):
+    """Що шукати в «Сільпо»: список покупок без продуктів, уже закреслених у «Покупках» цього раціону."""
+    bought = bought_ids(request, list_key_for_query(plan_query(data)))
+    return {product: grams for product, grams in shopping_list(plan_days).items() if product.pk not in bought}
+
+
 def silpo_prices_view(request):
     """Сторінка реальних цін «Сільпо» для списку покупок раціону. Лише читає дані: кошик не змінює, ціни не зберігає."""
     back_url = f"{reverse('planner')}?{urlencode(plan_params(request.GET))}"
@@ -672,7 +678,7 @@ def silpo_prices_view(request):
     try:
         plan_days = build_plan_days(read_choices(request.GET))
         prices = silpo.find_prices(
-            silpo.McpConnection(request.session), shopping_list(plan_days),
+            silpo.McpConnection(request.session), silpo_shopping(request, plan_days, request.GET),
             silpo_item_choices(request.GET), request.GET.get('slot', ''),
         )
     except (ValueError, silpo.SilpoError) as error:
@@ -695,7 +701,7 @@ def add_plan_to_silpo_cart(request):
     try:
         plan_days = build_plan_days(read_choices(query))
         result = silpo.build_cart(
-            silpo.McpConnection(request.session), shopping_list(plan_days),
+            silpo.McpConnection(request.session), silpo_shopping(request, plan_days, query),
             silpo_item_choices(query), query.get('slot', ''), request.session.get(silpo.ADDED_KEY),
         )
     except (ValueError, silpo.SilpoError) as error:

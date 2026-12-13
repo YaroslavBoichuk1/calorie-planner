@@ -26,6 +26,7 @@ and fills the cart.
   after sign-in.
 - **Accounts.** Saved plans and goals, password reset by email, account deletion, a privacy page.
 - **Silpo integration.** Real prices for the shopping list, a choice of pack sizes, and adding the plan to the cart.
+  Products already ticked in the shopping list are left out of both.
 - **Mobile layout.** On a phone every meal is a card that unfolds into its composition.
 - **Installable app (PWA).** The site can be added to the home screen. A service worker keeps plans and shopping
   lists the user has opened available offline and clears them on sign-in, sign-out and account deletion.
