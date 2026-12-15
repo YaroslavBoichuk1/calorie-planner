@@ -6,7 +6,8 @@
 #   2. ставить бібліотеки з requirements.txt (якщо треба — створює .venv);
 #   3. перевіряє налаштування сервера (check --deploy) — якщо чогось бракує, зупиняється, нічого не змінивши;
 #   4. робить копію бази (backup_db);
-#   5. оновлює будову бази (migrate) і каталог продуктів і страв (load_catalog);
+#   5. оновлює будову бази (migrate), створює таблицю кешу, якщо її ще нема (createcachetable),
+#      і оновлює каталог продуктів і страв (load_catalog);
 #   6. збирає CSS і JS (collectstatic);
 #   7. перезапускає сайт (systemd-сервіс, назва — у ETTINO_SERVICE, типово ettino).
 #
@@ -56,6 +57,9 @@ main() {
 
     step "Будова бази (migrate)"
     .venv/bin/python manage.py migrate --noinput
+    # Таблиця кешу: у ній лічильники спроб входу, реєстрації й відновлення пароля. Без неї ці сторінки падають з 500.
+    # migrate її не створює; команда нічого не робить, якщо таблиця вже є.
+    .venv/bin/python manage.py createcachetable
 
     step "Каталог продуктів і страв (load_catalog)"
     .venv/bin/python manage.py load_catalog

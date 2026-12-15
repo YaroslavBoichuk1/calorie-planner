@@ -119,6 +119,7 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 echo "DJANGO_DEBUG=1" > .env
 .venv/bin/python manage.py migrate
+.venv/bin/python manage.py createcachetable
 .venv/bin/python manage.py load_catalog
 .venv/bin/python manage.py runserver
 ```
@@ -138,7 +139,7 @@ Silpo client (with mocked HTTP), the catalog and the deploy checks.
 ## Deployment
 
 [`deploy.sh`](deploy.sh) updates the site on a server in one step: pull the code, install requirements, run
-`check --deploy`, back up the database, migrate, load the catalog, collect static files and restart the service.
+`check --deploy`, back up the database, migrate, create the cache table, load the catalog, collect static files and restart the service.
 It stops before touching the database if the settings are incomplete or the server has local changes.
 
 ## Data
