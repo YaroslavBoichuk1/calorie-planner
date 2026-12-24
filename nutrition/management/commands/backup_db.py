@@ -1,6 +1,7 @@
 """python manage.py backup_db — копія бази SQLite у папку backups/ поруч із базою.
 
-Запускається з deploy.sh перед міграціями: якщо міграція щось зіпсує, базу можна повернути з копії.
+Запускається щоночі на сервері (таймер systemd) і з deploy.sh перед міграціями: якщо щось зіпсується, базу можна
+повернути з копії.
 Лишаємо KEEP найновіших копій, старіші видаляємо, щоб диск не заповнився.
 """
 import sqlite3
@@ -10,7 +11,7 @@ from pathlib import Path
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
-KEEP = 10
+KEEP = 14
 
 
 def backup_database(db_path, keep=KEEP, now=None):
@@ -41,7 +42,7 @@ def backup_database(db_path, keep=KEEP, now=None):
 
 
 class Command(BaseCommand):
-    help = 'Робить копію бази SQLite у папку backups/ поруч із базою (лишає 10 найновіших).'
+    help = 'Робить копію бази SQLite у папку backups/ поруч із базою (лишає 14 найновіших).'
 
     def handle(self, *args, **options):
         database = settings.DATABASES['default']
