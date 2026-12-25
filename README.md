@@ -18,6 +18,8 @@ and fills the cart.
   so that no portion grows beyond 1 kg.
 - **Real dishes, not product lists.** A catalog of 120 recipes built from 82 products. Every dish has cooking steps
   with the amounts for your own portion. Nutrition values come from USDA FoodData Central.
+- **Meals people actually eat.** A salad is never the whole lunch: it comes as a 150–250 g side next to a main dish,
+  at most one a day, and never with the same key ingredient as the main. It can be swapped, added or removed.
 - **Change anything.** "Rebuild" gives another menu for the same target; "Swap dish" lists every dish that fits the
   meal, closest to the macro target first, with search by dish name or ingredient.
 - **Daily calorie calculator.** Mifflin–St Jeor formula with activity level and goal (lose, keep, gain weight).
@@ -52,7 +54,8 @@ directly, without HTTP requests.
 3. **Score.** A dish's macro shares don't change when the portion is scaled, so each dish is scored once: how far
    its protein / fat / carb shares are from the target, plus penalties for a heavy portion and for repeating dishes.
 4. **Shortlist and combine.** For every meal the engine keeps 15 promising dishes, plus the 3 richest in each macro,
-   since a dish far from the target alone can be what balances the rest of the day. It then checks every combination
+   since a dish far from the target alone can be what balances the rest of the day. Up to 8 pairs of a main dish and a salad
+   compete on the same terms. It then checks every combination
    of the shortlists and picks the day with the best score. The score is a tuple compared left to right, so the rules
    have a strict priority: no dish twice a day → no dish from yesterday → no repeated set of main dishes → closest to
    the macro target. With snacks, checking every combination would take 760 000 checks per day, so the engine

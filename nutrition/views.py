@@ -16,7 +16,7 @@ from .plans import load_plan_days, save_plan
 from .planner import (
     MEAL_SCHEDULES, MIN_DAY_CALORIES, MAX_DAY_CALORIES, SNACKS, WEEK_DAYS,
     build_recipe_period, day_totals, meal_totals, period_totals, recipe_shares, recipe_totals,
-    shopping_list, swap_meal,
+    remove_salad, shopping_list, swap_meal,
 )
 
 PERIODS = ('day', 'week', 'custom')
@@ -39,6 +39,8 @@ def parse_days_count(raw_days):
 
 
 PLAN_KEYS = ('period', 'days', 'calories', 'protein_pct', 'fat_pct', 'carbs_pct', 'variant', 'swaps')   # параметри, що описують сам раціон
+SALAD_PART = 1                # у замінах «0.1.56.1»: остання одиниця — це про салат прийому, а не про основну страву
+NO_SALAD = 0                  # «0.1.0.1» — без салату
 MAX_SWAPS = 100               # більше замін в адресі не читаємо
 MAX_VARIANT = 999999          # номер варіанта меню («Скласти заново»)
 BOUGHT_KEY = 'bought'         # у сесії: що вже куплено {ключ списку: [id продуктів]}
@@ -127,11 +129,11 @@ def plate_slices(meal):
     return slices
 
 
-def dish_name(meal_info):
+def dish_name(dish):
     """Назва страви; у старих збережених раціонах страви нема — тоді перелік продуктів."""
-    if meal_info.get('recipe_name'):
-        return meal_info['recipe_name']
-    return ', '.join(item['product'].name for item in meal_info['meal']).capitalize()
+    if dish['recipe_name']:
+        return dish['recipe_name']
+    return ', '.join(item['product'].name for item in dish['meal']).capitalize()
 
 
 def short_day_name(name, index, numbered):
@@ -140,9 +142,8 @@ def short_day_name(name, index, numbered):
     return f'{index + 1} · {short}' if numbered else short
 
 
-def composition_of(meal):
-    """Склад страви для показу: продукти з грамами, штуками, кольором і довжиною смужки."""
-    biggest = max((item['grams'] for item in meal), default=0) or 1
+def composition_of(meal, biggest):
+    """Склад страви для показу: продукти з грамами, штуками, кольором і довжиною смужки (biggest — грами найдовшої)."""
     return [
         {
             'name': item['product'].name,
@@ -153,6 +154,18 @@ def composition_of(meal):
         }
         for item in meal
     ]
+
+
+def dish_view(dish, recipe, biggest):
+    """Одна страва прийому для показу: назва, вага, продукти й рецепт (None, якщо його нема)."""
+    return {
+        'name': dish_name(dish),
+        'grams': sum(item['grams'] for item in dish['meal']),
+        'items': composition_of(dish['meal'], biggest),
+        'cooking': {
+            'time': recipe.cooking_time(), 'ahead': recipe.start_ahead, 'steps': recipe.steps_for(dish['meal']),
+        } if recipe else None,
+    }
 
 
 def plan_view(plan_days, targets, day_index, meal_index, link):
@@ -173,20 +186,21 @@ def plan_view(plan_days, targets, day_index, meal_index, link):
         for index, info in enumerate(plan_days)
     ]
 
-    dishes = {meal_info.get('recipe_name') for meal_info in day}
-    recipes = {recipe.name: recipe for recipe in Recipe.objects.filter(name__in=dishes - {None, ''}).exclude(steps='')}
+    names = {dish['recipe_name'] for meal_info in day for dish in meal_info['dishes']}
+    recipes = {recipe.name: recipe for recipe in Recipe.objects.filter(name__in=names - {''}).exclude(steps='')}
     meals = []
     for index, meal_info in enumerate(day):
-        recipe = recipes.get(meal_info.get('recipe_name'))
+        biggest = max((item['grams'] for item in meal_info['meal']), default=0) or 1
+        dishes = [dish_view(dish, recipes.get(dish['recipe_name']), biggest) for dish in meal_info['dishes']]
         meals.append({
             'index': index,
-            'items': composition_of(meal_info['meal']),
+            'dishes': dishes,                                  # основна страва й, може, салат
             'grams': sum(item['grams'] for item in meal_info['meal']),
             'name': meal_info['name'],
             'snack': meal_info['name'] in SNACKS,
             'calories': meal_info['calories'],
-            'dish': dish_name(meal_info),
-            'cooking': {'time': recipe.cooking_time(), 'ahead': recipe.start_ahead, 'steps': recipe.steps_for(meal_info['meal'])} if recipe else None,
+            'dish': dishes[0]['name'],
+            'salad': dishes[1]['name'] if len(dishes) > 1 else '',
             'totals': meal_totals(meal_info['meal']),
             'slices': plate_slices(meal_info['meal']),
             'url': link(day_index, index),
@@ -222,19 +236,24 @@ def shopping_rows(days):
 
 
 def parse_swaps(raw):
-    """Заміни страв з адреси: «0.1.12,2.0.5» (день.прийом.id страви) → {(день, прийом): id}. Погані шматки пропускає."""
+    """Заміни страв з адреси: «0.1.12,2.0.5» (день.прийом.id страви) → {(день, прийом): id}. Погані шматки пропускає.
+    Салат прийому має окрему заміну з одиницею в кінці: «0.1.56.1» → {(0, 1, SALAD_PART): 56}, «0.1.0.1» — без салату."""
     swaps = {}
     for part in (raw or '').split(',')[:MAX_SWAPS]:
         pieces = part.split('.')
-        if len(pieces) == 3 and all(piece.isascii() and piece.isdigit() and len(piece) < 10 for piece in pieces):
-            day, meal, recipe_id = (int(piece) for piece in pieces)
-            swaps[(day, meal)] = recipe_id
+        if len(pieces) not in (3, 4) or not all(piece.isascii() and piece.isdigit() and len(piece) < 10 for piece in pieces):
+            continue
+        day, meal, recipe_id, *part = (int(piece) for piece in pieces)
+        if part in ([], [SALAD_PART]):
+            swaps[(day, meal, *part)] = recipe_id
     return swaps
 
 
 def format_swaps(swaps):
     """Заміни страв → рядок для адреси (порожній, якщо замін нема)."""
-    return ','.join(f'{day}.{meal}.{recipe_id}' for (day, meal), recipe_id in sorted(swaps.items()))
+    return ','.join(
+        '.'.join(str(piece) for piece in (day, meal, recipe_id, *part)) for (day, meal, *part), recipe_id in sorted(swaps.items())
+    )
 
 
 def read_choices(data):
@@ -274,8 +293,10 @@ def build_plan_days(choices):
         choices.get('variant', 0),
     )
     by_id = {recipe.pk: recipe for recipe in recipes}
-    for (day_index, meal_index), recipe_id in choices.get('swaps', {}).items():
-        if recipe_id in by_id:
+    for (day_index, meal_index, *part), recipe_id in sorted(choices.get('swaps', {}).items()):
+        if part and recipe_id == NO_SALAD:
+            remove_salad(days, day_index, meal_index)
+        elif recipe_id in by_id and (not part or by_id[recipe_id].is_salad):
             swap_meal(days, day_index, meal_index, by_id[recipe_id])
     return days
 
@@ -286,24 +307,54 @@ def search_text(recipe):
     return ' '.join(words).lower().replace('’', "'").replace('ʼ', "'")
 
 
-def swap_options(recipes, choices, request, day_index, meal_index, meal_name, dishes_today):
-    """Страви, якими можна замінити прийом, із посиланнями → список {name, search, shares, url}; найближчі до цілі БЖВ спершу.
+def swap_options(recipes, choices, request, slot, meal_name, dishes_today):
+    """Страви, якими можна замінити страву прийому, із посиланнями → список {name, search, shares, url}; найближчі до цілі
+    БЖВ спершу. slot — ключ заміни: (день, прийом) для основної страви, (день, прийом, SALAD_PART) для салату.
     Страв, які вже є в цьому дні, не пропонує, щоб за день нічого не повторювалось."""
+    salad = len(slot) > 2
     targets = {'protein': choices['protein_pct'] / 100, 'fat': choices['fat_pct'] / 100, 'carbs': choices['carbs_pct'] / 100}
     options = []
     for recipe in recipes:
-        if recipe.name in dishes_today or not recipe.fits_meal(meal_name) or recipe_totals(recipe)['calories'] <= 0:
+        if recipe.is_salad != salad or recipe.name in dishes_today or not recipe.fits_meal(meal_name):
+            continue
+        if recipe_totals(recipe)['calories'] <= 0:
             continue
         shares = recipe_shares(recipe)
-        swaps = {**choices['swaps'], (day_index, meal_index): recipe.pk}
         options.append({
             'name': recipe.name,
             'search': search_text(recipe),
             'shares': {key: round(value * 100) for key, value in shares.items()},
             'miss': sum(abs(shares[key] - targets[key]) for key in targets),
-            'url': f"?{plan_query(request.GET, swaps=format_swaps(swaps), day=day_index, meal=meal_index)}",
+            'url': swap_url(request, choices, slot, recipe.pk),
         })
     return sorted(options, key=lambda option: option['miss'])
+
+
+def swap_url(request, choices, slot, recipe_id):
+    """Адреса того самого раціону з цією заміною; recipe_id=None прибирає заміну."""
+    swaps = {**choices['swaps'], slot: recipe_id}
+    if recipe_id is None:
+        del swaps[slot]
+    return f"?{plan_query(request.GET, swaps=format_swaps(swaps), day=slot[0], meal=slot[1])}"
+
+
+def swap_menus(recipes, choices, request, day_index, meal, dishes_today):
+    """Кнопки замін прийому: основна страва й салат (додати, замінити чи прибрати) → список для _swap.html."""
+    main_slot = (day_index, meal['index'])
+    salad_slot = (*main_slot, SALAD_PART)
+    menus = [
+        {'title': 'Замінити страву', 'slot': main_slot, 'reset': 'Повернути страву, яку підібрав застосунок'},
+        {'title': 'Замінити салат' if meal['salad'] else 'Додати салат', 'slot': salad_slot, 'salad': True,
+         'reset': 'Повернути, як підібрав застосунок'},
+    ]
+    for menu in menus:
+        slot = menu['slot']
+        menu['options'] = swap_options(recipes, choices, request, slot, meal['name'], dishes_today)
+        if slot in choices['swaps']:
+            menu['reset_url'] = swap_url(request, choices, slot, None)
+    if meal['salad']:
+        menus[1]['remove_url'] = swap_url(request, choices, salad_slot, NO_SALAD)
+    return [menu for menu in menus if menu['options'] or menu.get('reset_url') or menu.get('remove_url')]
 
 
 def targets_of(choices):
@@ -410,13 +461,9 @@ def planner_view(request):
         parse_int(request.GET.get('day'), 0), parse_int(request.GET.get('meal'), 0), link,
     )
     recipes = list(Recipe.objects.prefetch_related('ingredients__product'))
-    dishes_today = {meal['dish'] for meal in view['meals']}
+    dishes_today = {dish['name'] for meal in view['meals'] for dish in meal['dishes']}
     for meal in view['meals']:
-        slot = (view['day_index'], meal['index'])
-        meal['swap_options'] = swap_options(recipes, choices, request, *slot, meal['name'], dishes_today)
-        if slot in choices['swaps']:
-            rest = {key: value for key, value in choices['swaps'].items() if key != slot}
-            meal['reset_url'] = f"?{plan_query(request.GET, swaps=format_swaps(rest), day=slot[0], meal=slot[1])}"
+        meal['swaps'] = swap_menus(recipes, choices, request, view['day_index'], meal, dishes_today)
     context['view'] = view
     if any(meal['name'] in SNACKS for meal in view['meals']):
         context['snack_from'] = MEAL_SCHEDULES[1][0]     # з яких калорій з'являються перекуси — для примітки

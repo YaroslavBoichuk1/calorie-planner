@@ -39,6 +39,7 @@ def load_catalog(path=CATALOG_PATH):
             if missing:
                 raise CommandError(f"«{item['name']}»: нема продуктів {sorted(missing)}")
             defaults = {flag: meal in item['meals'] for meal, flag in MEAL_FLAGS.items()}
+            defaults['is_salad'] = item.get('salad', False)
             defaults['minutes'] = item.get('minutes')
             defaults['start_ahead'] = item.get('ahead', False)
             defaults['steps'] = '\n'.join(item.get('steps', []))

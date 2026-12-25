@@ -190,6 +190,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .meals-many { display: flex; gap: 8px; }
 .meals-many .meal-card { flex: 3 1 0; min-width: 0; padding: 16px 10px 18px; border-radius: 24px; gap: 10px; }
 .meals-many .meal-label { font-size: 12px; }
+.meal-salad { display: block; margin-top: 4px; font-size: 0.78em; font-weight: 700; letter-spacing: -0.01em; color: var(--muted-strong); }   /* салат до основної страви */
+.panel-salad { margin: 4px 0 0; font-size: 16px; font-weight: 700; color: var(--muted-strong); }
 .meals-many .meal-dish { font-size: 15px; }
 .meals-many .meal-macros { gap: 4px 8px; font-size: 12px; }
 .meals-many .meal-snack { flex-grow: 2; align-self: center; padding: 12px 8px 14px; gap: 8px; }
@@ -214,12 +216,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 /* === Склад страви й заміна === */
 .composition-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .meals-mobile { display: none; }
+.swaps { display: flex; flex-wrap: wrap; gap: 10px; }
 .swap { position: relative; }
 .swap > summary { list-style: none; }
 .swap > summary::-webkit-details-marker { display: none; }
 .swap[open] > summary { background: var(--ink); color: #FFFFFF; border-color: var(--ink); }
 .swap-body { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
-.composition-head .swap[open] { flex-basis: 100%; }
+.swap[open], .composition-head .swaps:has(.swap[open]) { flex-basis: 100%; }
 .swap-hint { margin: 0; font-size: 13px; color: var(--muted); }
 .swap-reset { font-size: 14px; font-weight: 700; color: var(--protein); text-decoration: none; }
 .swap-list { margin: 0; padding: 2px 4px 2px 2px; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; max-height: 420px; overflow-y: auto; overscroll-behavior: contain; }   /* страв десятки: гортаються всередині */
@@ -248,6 +251,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .fold-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }   /* довгий час переходить на свій рядок */
 .fold-note { font-size: 13px; font-weight: 600; color: var(--muted); }
 .fold > .composition { padding: 8px 16px 18px; }
+.composition-dish { margin: 0; padding: 6px 16px 2px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; font-size: 14px; font-weight: 800; }
 .cooking-steps { margin: 0; padding: 4px 16px 0 38px; display: flex; flex-direction: column; gap: 12px; font-size: 15px; line-height: 1.5; max-width: 68ch; }
 .cooking-steps li::marker { font-weight: 800; }
 .cooking-steps .ahead { font-weight: 700; text-decoration: underline; text-decoration-color: #FFBFA8; text-decoration-thickness: 2px; text-underline-offset: 4px; }   /* що зробити заздалегідь */

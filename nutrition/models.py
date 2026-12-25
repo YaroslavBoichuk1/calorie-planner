@@ -154,6 +154,8 @@ class Recipe(models.Model):
     for_dinner = models.BooleanField('Вечеря', default=True)
     # Перекус — невелика ситна страва між основними прийомами; з'являється в раціонах від 2200 ккал
     for_snack = models.BooleanField('Перекус', default=False)
+    # Салатом самим не наїдаються: двигун дає його невеликою порцією поруч з основною стравою
+    is_salad = models.BooleanField('Салат: додаємо до основної страви', default=False)
     minutes = models.PositiveSmallIntegerField('Час приготування, хв', null=True, blank=True)
     start_ahead = models.BooleanField('Почати заздалегідь: замочити чи настояти', default=False)
     steps = models.TextField(

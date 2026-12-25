@@ -14,6 +14,12 @@ MIN_CHOICE = 6             # якщо легших страв на прийом 
 HEAVY_PENALTY = 0.01       # скільки промаху БЖВ «коштують» кожні 100 г понад MAX_MEAL_GRAMS (сильніший ламає БЖВ)
 SHORTLIST = 15             # скільки страв на прийом перебирати всіма поєднаннями (усі — надто повільно: 34×77×75)
 RICHEST = 3                # з них по стільки найбагатших на білок, жир і вуглеводи — щоб було чим урівноважити день
+SALAD_SHORTLIST = 8        # і скільки пар «основна страва + салат» додаємо до цього списку
+MIN_SALAD_GRAMS = 150      # г: салат до основної страви — невелика порція, від 150…
+MAX_SALAD_GRAMS = 250      # …до 250 г
+SALAD_GRAMS_PER_CALORIE = 0.25   # між цими межами салат росте разом із прийомом: 800 ккал → 200 г
+MAX_SALAD_SHARE = 0.5      # салат дає щонайбільше половину калорій прийому: решта — основна страва
+SAME_PRODUCT_SHARE = 0.1   # продукт, що важить хоча б стільки і в страві, і в салаті, — уже повтор (курка + салат із куркою)
 SNACK_SHORTLIST = 24       # перекусів небагато, тож на перекус перебираємо майже всі
 DAY_PERCENTAGE = {'Сніданок': 0.25, 'Обід': 0.40, 'Вечеря': 0.35}
 # Скільки прийомів і як ділити калорії: (від скількох ккал на день, {прийом: частка калорій}).
@@ -146,33 +152,86 @@ def recipe_grams(recipe):
     return sum(ingredient.grams for ingredient in recipe.ingredients.all())
 
 
-def heaviness_penalty(recipe_calories, grams, meal_calories, limit=MAX_MEAL_GRAMS):
-    """Штраф для страви, якої на калорії прийому вийшло б понад limit грамів: 0, якщо порція нормальна."""
-    portion_grams = grams * meal_calories / recipe_calories
+def heaviness_penalty(portion_grams, limit=MAX_MEAL_GRAMS):
+    """Штраф за прийом, важчий за limit грамів: 0, якщо порція нормальна."""
     return HEAVY_PENALTY * max(0.0, portion_grams - limit) / 100
 
 
-def shortlist(options, shares, dish_uses, jitter, size=SHORTLIST):
-    """Страви прийому, серед яких перебираємо всі поєднання дня (size штук).
+# Прийом — це кортеж страв: (основна,) або (основна, салат). Салат має невелику порцію, решту калорій дає основна страва.
+
+def meal_portions(dishes, meal_calories, facts):
+    """На скільки помножити кожну страву прийому, щоб разом вийшло meal_calories → список чисел у порядку страв.
+    facts[страва] — (підсумки, грами) однієї її порції."""
+    main, *salads = dishes
+    salad_grams = min(max(meal_calories * SALAD_GRAMS_PER_CALORIE, MIN_SALAD_GRAMS), MAX_SALAD_GRAMS)
+    portions = []
+    left = meal_calories
+    for salad in salads:
+        totals, grams = facts[salad]
+        portion = min(salad_grams / grams, meal_calories * MAX_SALAD_SHARE / totals['calories'])
+        portions.append(portion)
+        left -= totals['calories'] * portion
+    return [left / facts[main][0]['calories'], *portions]
+
+
+def recipe_facts(recipe):
+    """Підсумки й вага однієї порції страви → (підсумки, грами)."""
+    return recipe_totals(recipe), recipe_grams(recipe)
+
+
+def meal_facts(dishes, meal_calories, facts):
+    """Прийом із цих страв на meal_calories → (частки калорій {protein, fat, carbs}, грами разом)."""
+    portions = meal_portions(dishes, meal_calories, facts)
+    shares = {
+        macro: sum(facts[dish][0][macro] * portion for dish, portion in zip(dishes, portions)) * kcal / meal_calories
+        for macro, kcal in (('protein', 4), ('fat', 9), ('carbs', 4))
+    }
+    return shares, sum(facts[dish][1] * portion for dish, portion in zip(dishes, portions))
+
+
+def main_products(recipe):
+    """Продукти, яких у страві помітно (від SAME_PRODUCT_SHARE її ваги): олія чи цибуля сюди не потрапляють."""
+    total = recipe_grams(recipe)
+    return {item.product_id for item in recipe.ingredients.all() if item.grams >= total * SAME_PRODUCT_SHARE}
+
+
+def salad_pairs(mains, salads):
+    """Пари (основна, салат), у яких нема того самого помітного продукту: до курки з гречкою Цезар із куркою не даємо."""
+    products = {recipe: main_products(recipe) for recipe in [*mains, *salads]}
+    return [(main, salad) for main in mains for salad in salads if not products[main] & products[salad]]
+
+
+def shortlist(options, shares, cost, size=SHORTLIST):
+    """Прийоми, серед яких перебираємо всі поєднання дня (size штук).
 
     Більшість — найперспективніші: самі по собі близькі до цілі, не надто важкі й не заїжджені.
     Решта — по RICHEST найбагатших на білок, на жир і на вуглеводи: страва, далека від цілі, буває якраз тим,
-    що врівноважує решту дня. options — список (страва, постійна оцінка).
+    що врівноважує решту дня. options — список (страви прийому, постійна оцінка); cost(страви) — штраф за різноманітність.
     """
-    def promise(option):
-        recipe, static_cost = option
-        return static_cost + VARIETY_PENALTY * dish_uses.get(recipe, 0) + jitter.get(recipe, 0)
-
-    ranked = [recipe for recipe, _ in sorted(options, key=promise)]
+    ranked = [dishes for dishes, _ in sorted(options, key=lambda option: option[1] + cost(option[0]))]
     chosen = ranked[:size - 3 * RICHEST]
     for macro in ('protein', 'fat', 'carbs'):
-        richest = [recipe for recipe in sorted(ranked, key=lambda recipe: -shares[recipe][macro]) if recipe not in chosen]
+        richest = [dishes for dishes in sorted(ranked, key=lambda dishes: -shares[dishes][macro]) if dishes not in chosen]
         chosen.extend(richest[:RICHEST])
     return chosen
 
 
+def salad_shortlist(options, cost, size=SALAD_SHORTLIST):
+    """Найкращі пари «основна + салат»: кожна основна страва й кожен салат — не більш як у двох парах,
+    інакше список зайняла б одна страва з усіма салатами."""
+    chosen, uses = [], {}
+    for pair, _ in sorted(options, key=lambda option: option[1] + cost(option[0])):
+        if len(chosen) == size:
+            break
+        if all(uses.get(dish, 0) < 2 for dish in pair):
+            chosen.append(pair)
+            for dish in pair:
+                uses[dish] = uses.get(dish, 0) + 1
+    return chosen
+
+
 def choose_day_recipes(shortlists, snack_slots, meal_shares, weighted, heavy, targets, previous_day, times_used, cost):
-    """Вибирає по страві на кожен прийом дня → кортеж страв у порядку прийомів.
+    """Вибирає страви на кожен прийом дня → кортеж прийомів, кожен — кортеж страв.
 
     Без перекусів перебирає всі поєднання коротких списків і бере найкраще за rank.
     З перекусами всіх поєднань забагато (15⁵ = 760 тис. на день), тож у три кроки:
@@ -181,35 +240,38 @@ def choose_day_recipes(shortlists, snack_slots, meal_shares, weighted, heavy, ta
     3) ще раз основні — під уже вибрані перекуси.
 
     snack_slots — номери прийомів-перекусів; meal_shares[i] — частка калорій прийому i;
-    weighted[i][страва] — частки БЖВ страви, помножені на частку калорій прийому i (щоб день просто складати);
-    heavy[i][страва] — штраф за надто важку порцію на прийомі i; cost[страва] — штраф за різноманітність.
+    weighted[i][страви] — частки БЖВ, помножені на частку калорій прийому i (щоб день просто складати);
+    heavy[i][страви] — штраф за надто важку порцію на прийомі i; cost[страви] — штраф за різноманітність;
+    previous_day — страви, які були вчора.
     """
     yesterday = set(previous_day)
     main_slots = [slot for slot in range(len(shortlists)) if slot not in snack_slots]
 
     def rank(day):
-        """Оцінка дня {прийом: страва}: кортежі порівнюються зліва направо, тож перші правила важливіші, а менше — краще.
+        """Оцінка дня {прийом: страви}: кортежі порівнюються зліва направо, тож перші правила важливіші, а менше — краще.
         Прийоми без страви ще не вибрані: ціль для решти береться пропорційно їхній частці калорій."""
         protein = fat = carbs = extra = share = 0.0
-        for slot, recipe in day.items():
-            meal_protein, meal_fat, meal_carbs = weighted[slot][recipe]
+        recipes = []
+        for slot, dishes in day.items():
+            meal_protein, meal_fat, meal_carbs = weighted[slot][dishes]
             protein += meal_protein
             fat += meal_fat
             carbs += meal_carbs
-            extra += cost[recipe] + heavy[slot][recipe]
+            extra += cost[dishes] + heavy[slot][dishes]
             share += meal_shares[slot]
+            recipes.extend(dishes)
         miss = (abs(protein - targets['protein'] * share) + abs(fat - targets['fat'] * share)
                 + abs(carbs - targets['carbs'] * share))
-        recipes = list(day.values())
+        salads = len(recipes) - len(day)
         return (
-            len(recipes) - len(set(recipes)),                                 # одна страва двічі за день
+            len(recipes) - len(set(recipes)) + max(0, salads - 1),            # одна страва двічі за день або два салати
             len(yesterday.intersection(recipes)),                             # страви, які були вчора
-            times_used.get(tuple(day[slot] for slot in main_slots), 0),       # такі самі основні страви вже були
+            times_used.get(tuple(day[slot][0] for slot in main_slots), 0),    # такі самі основні страви вже були
             miss + extra,                                                     # промах БЖВ + різноманітність + вага порцій
         )
 
     def best(slots, fixed):
-        """Найкращі страви на прийоми slots, коли на решту вже вибрано fixed {прийом: страва}."""
+        """Найкращі страви на прийоми slots, коли на решту вже вибрано fixed {прийом: страви}."""
         combos = itertools.product(*(shortlists[slot] for slot in slots))
         return min(({**fixed, **dict(zip(slots, combo))} for combo in combos), key=rank)
 
@@ -220,34 +282,56 @@ def choose_day_recipes(shortlists, snack_slots, meal_shares, weighted, heavy, ta
     return tuple(day[slot] for slot in range(len(shortlists)))
 
 
-def build_recipe_day(day_recipes, day_calories, schedule=DAY_PERCENTAGE):
-    """Будує день зі страв: порцію кожної страви підганяє під калорії її прийому → список прийомів."""
-    meals = []
-    for (name, meal_calories), recipe in zip(split_calories(day_calories, schedule).items(), day_recipes):
-        portion = meal_calories / recipe_totals(recipe)['calories']
-        meals.append({
-            'name': name,
-            'calories': meal_calories,
-            'recipe_name': recipe.name,
-            'meal': scale_recipe(recipe, portion),
-        })
-    return meals
+def build_meal(name, meal_calories, dishes):
+    """Прийом зі страв, порції яких разом дають meal_calories.
+    dishes — страви по одній; meal — усі продукти прийому разом (для підсумків і списку покупок)."""
+    portions = meal_portions(dishes, meal_calories, {dish: recipe_facts(dish) for dish in dishes})
+    parts = [
+        {'recipe': recipe, 'recipe_name': recipe.name, 'meal': scale_recipe(recipe, portion)}
+        for recipe, portion in zip(dishes, portions)
+    ]
+    return {
+        'name': name,
+        'calories': meal_calories,
+        'recipe_name': dishes[0].name,
+        'dishes': parts,
+        'meal': [item for part in parts for item in part['meal']],
+    }
+
+
+def build_recipe_day(day_dishes, day_calories, schedule=DAY_PERCENTAGE):
+    """Будує день зі страв: порції підганяє під калорії прийомів → список прийомів. day_dishes — страви кожного прийому."""
+    return [
+        build_meal(name, meal_calories, dishes)
+        for (name, meal_calories), dishes in zip(split_calories(day_calories, schedule).items(), day_dishes)
+    ]
+
+
+def meal_at(days, day_index, meal_index):
+    """Прийом за номером дня й прийому; None, якщо такого нема."""
+    if 0 <= day_index < len(days) and 0 <= meal_index < len(days[day_index]['day']):
+        return days[day_index]['day'][meal_index]
+    return None
 
 
 def swap_meal(days, day_index, meal_index, recipe):
-    """Ставить іншу страву в один прийом: порція підганяється під калорії цього прийому.
-    Повертає False і нічого не змінює, якщо такого прийому нема або страва на нього не годиться."""
-    if not 0 <= day_index < len(days):
+    """Ставить іншу страву в один прийом: салат стає на місце салату (або додається), решта — на місце основної страви.
+    Калорії прийому не міняються. Повертає False і нічого не змінює, якщо прийому нема або страва на нього не годиться."""
+    meal_info = meal_at(days, day_index, meal_index)
+    if meal_info is None or recipe_totals(recipe)['calories'] <= 0 or not recipe.fits_meal(meal_info['name']):
         return False
-    day = days[day_index]['day']
-    if not 0 <= meal_index < len(day):
+    main, *salads = [dish['recipe'] for dish in meal_info['dishes']]
+    dishes = (main, recipe) if recipe.is_salad and not main.is_salad else (recipe, *salads)
+    meal_info.update(build_meal(meal_info['name'], meal_info['calories'], dishes))
+    return True
+
+
+def remove_salad(days, day_index, meal_index):
+    """Прибирає салат із прийому: основна страва дає всі його калорії. False, якщо салату там нема."""
+    meal_info = meal_at(days, day_index, meal_index)
+    if meal_info is None or len(meal_info['dishes']) < 2:
         return False
-    meal_info = day[meal_index]
-    calories = recipe_totals(recipe)['calories']
-    if calories <= 0 or not recipe.fits_meal(meal_info['name']):
-        return False
-    meal_info['recipe_name'] = recipe.name
-    meal_info['meal'] = scale_recipe(recipe, meal_info['calories'] / calories)
+    meal_info.update(build_meal(meal_info['name'], meal_info['calories'], (meal_info['dishes'][0]['recipe'],)))
     return True
 
 
@@ -256,76 +340,86 @@ def build_recipe_period(recipes, days_count, day_calories, protein_pct, fat_pct,
     check_day_targets(day_calories, protein_pct, fat_pct, carbs_pct)
 
     # страву без калорій не масштабувати, тому беремо лише ті, де вони є
-    shares = {}
-    recipe_calories = {}
-    for recipe in recipes:
-        calories = recipe_totals(recipe)['calories']
-        if calories > 0:
-            recipe_calories[recipe] = calories
-            shares[recipe] = recipe_shares(recipe)
-    if not shares:
+    facts = {recipe: recipe_facts(recipe) for recipe in recipes}
+    facts = {recipe: fact for recipe, fact in facts.items() if fact[0]['calories'] > 0}
+    if not facts:
         raise ValueError(NO_RECIPES_MESSAGE)
 
     schedule = day_schedule(day_calories)
-    if not any(recipe.fits_meal('Перекус') for recipe in shares):
+    if not any(recipe.fits_meal('Перекус') for recipe in facts):
         schedule = DAY_PERCENTAGE     # перекусів у базі ще нема (скажімо, каталог не завантажили) — лишаємо три прийоми
     snack_slots = {slot for slot, name in enumerate(schedule) if name in SNACKS}
 
-    # candidates: для кожного прийому — страви, які на нього годяться і порція яких не вийде завеликою
-    candidates = []
-    for meal_name, meal_share in schedule.items():
-        fitting = [recipe for recipe in shares if recipe.fits_meal(meal_name)]
+    # Усе, що не міняється від дня до дня, рахуємо один раз: частки БЖВ на прийом, штраф за вагу, близькість до цілі
+    targets = {'protein': protein_pct, 'fat': fat_pct, 'carbs': carbs_pct}
+    meal_shares = list(schedule.values())
+    shares, weighted, heavy, options, pair_options = [], [], [], [], []
+    for slot, (meal_name, calories) in enumerate(split_calories(day_calories, schedule).items()):
+        fitting = [recipe for recipe in facts if recipe.fits_meal(meal_name)]
         if not fitting:
             raise ValueError(f"Немає страви на прийом «{meal_name}». Додай її в адмінці.")
-        limit = HARD_SNACK_GRAMS if meal_name in SNACKS else HARD_MEAL_GRAMS
-        def portion(recipe):
-            return recipe_grams(recipe) * day_calories * meal_share / recipe_calories[recipe]
-        light = [recipe for recipe in fitting if portion(recipe) <= limit]
-        # якщо легких страв замало, беремо найлегші: краще важка порція, ніж раціон без вибору
-        candidates.append(light if len(light) >= MIN_CHOICE else sorted(fitting, key=portion)[:MIN_CHOICE])
+        salads = [recipe for recipe in fitting if recipe.is_salad]
+        mains = [recipe for recipe in fitting if not recipe.is_salad]
+        if not mains:                 # самі салати в базі — тоді хоч вони
+            mains, salads = salads, []
+        singles = [(recipe,) for recipe in mains]
+        pairs = salad_pairs(mains, salads)
+        known = {dishes: meal_facts(dishes, calories, facts) for dishes in singles + pairs}
 
-    targets = {'protein': protein_pct, 'fat': fat_pct, 'carbs': carbs_pct}
-    # Усе, що не міняється від дня до дня, рахуємо один раз: частки БЖВ на прийом, штраф за вагу, близькість до цілі
-    meal_shares = list(schedule.values())
-    meal_calories = list(split_calories(day_calories, schedule).values())
-    weighted, heavy, options = [], [], []
-    for slot, (meal_share, calories, fitting) in enumerate(zip(meal_shares, meal_calories, candidates)):
-        limit = MAX_SNACK_GRAMS if slot in snack_slots else MAX_MEAL_GRAMS
+        # надто важкі прийоми не пропонуємо; якщо легких страв замало, беремо найлегші:
+        # краще важка порція, ніж раціон без вибору
+        soft, hard = (MAX_SNACK_GRAMS, HARD_SNACK_GRAMS) if slot in snack_slots else (MAX_MEAL_GRAMS, HARD_MEAL_GRAMS)
+        light = [dishes for dishes in singles if known[dishes][1] <= hard]
+        if len(light) < MIN_CHOICE:
+            light = sorted(singles, key=lambda dishes: known[dishes][1])[:MIN_CHOICE]
+        light_pairs = [dishes for dishes in pairs if known[dishes][1] <= hard]
+
+        slot_shares = {dishes: known[dishes][0] for dishes in light + light_pairs}
+        slot_heavy = {dishes: heaviness_penalty(known[dishes][1], soft) for dishes in light + light_pairs}
+
+        def scored(some):
+            """Страви прийому з постійною оцінкою: промах БЖВ і зайва вага."""
+            return [(dishes, sum(abs(slot_shares[dishes][macro] - target) for macro, target in targets.items())
+                     + slot_heavy[dishes]) for dishes in some]
+
+        shares.append(slot_shares)
+        heavy.append(slot_heavy)
         weighted.append({
-            recipe: tuple(meal_share * shares[recipe][macro] for macro in ('protein', 'fat', 'carbs')) for recipe in fitting
+            dishes: tuple(meal_shares[slot] * part[macro] for macro in ('protein', 'fat', 'carbs'))
+            for dishes, part in slot_shares.items()
         })
-        heavy.append({
-            recipe: heaviness_penalty(recipe_calories[recipe], recipe_grams(recipe), calories, limit) for recipe in fitting
-        })
-        options.append([
-            (recipe, sum(abs(shares[recipe][macro] - target) for macro, target in targets.items()) + heavy[-1][recipe])
-            for recipe in fitting
-        ])
+        options.append(scored(light))
+        pair_options.append(scored(light_pairs))
 
     days = []
     # «Скласти заново»: кожен варіант трохи по-своєму зсуває оцінки страв. Той самий номер дає те саме меню.
     jitter = {}
     if variant:
         generator = random.Random(variant)
-        jitter = {recipe: generator.uniform(0, VARIANT_JITTER) for recipe in sorted(shares, key=lambda recipe: recipe.pk)}
+        jitter = {recipe: generator.uniform(0, VARIANT_JITTER) for recipe in sorted(facts, key=lambda recipe: recipe.pk)}
 
     previous_day = ()
-    times_used = {}    # скільки разів було кожне поєднання основних страв (без перекусів)
+    times_used = {}    # скільки разів було кожне поєднання основних страв (без перекусів і салатів)
     dish_uses = {}     # скільки разів була кожна страва
+
+    def variety_cost(dishes):
+        """Штраф за те, що страви вже були, і зсув варіанта."""
+        return sum(VARIETY_PENALTY * dish_uses.get(dish, 0) + jitter.get(dish, 0) for dish in dishes)
+
     for i in range(days_count):
         shortlists = [
-            shortlist(meal_options, shares, dish_uses, jitter, SNACK_SHORTLIST if slot in snack_slots else SHORTLIST)
-            for slot, meal_options in enumerate(options)
+            shortlist(options[slot], shares[slot], variety_cost, SNACK_SHORTLIST if slot in snack_slots else SHORTLIST)
+            + salad_shortlist(pair_options[slot], variety_cost)
+            for slot in range(len(schedule))
         ]
-        cost = {recipe: VARIETY_PENALTY * dish_uses.get(recipe, 0) + jitter.get(recipe, 0)
-                for recipes in shortlists for recipe in recipes}
-        day_recipes = choose_day_recipes(
+        cost = {dishes: variety_cost(dishes) for slot_list in shortlists for dishes in slot_list}
+        day_dishes = choose_day_recipes(
             shortlists, snack_slots, meal_shares, weighted, heavy, targets, previous_day, times_used, cost,
         )
-        main = tuple(recipe for slot, recipe in enumerate(day_recipes) if slot not in snack_slots)
+        main = tuple(dishes[0] for slot, dishes in enumerate(day_dishes) if slot not in snack_slots)
         times_used[main] = times_used.get(main, 0) + 1
-        for recipe in day_recipes:
+        previous_day = [dish for dishes in day_dishes for dish in dishes]
+        for recipe in previous_day:
             dish_uses[recipe] = dish_uses.get(recipe, 0) + 1
-        previous_day = day_recipes
-        days.append({'name': day_name(i, days_count), 'day': build_recipe_day(day_recipes, day_calories, schedule)})
+        days.append({'name': day_name(i, days_count), 'day': build_recipe_day(day_dishes, day_calories, schedule)})
     return days

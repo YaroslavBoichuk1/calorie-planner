@@ -28,18 +28,19 @@ def save_plan(name, choices, plan_days, owner=None):
     items = []
     for day_number, day_info in enumerate(plan_days):
         for meal_number, meal_info in enumerate(day_info['day']):
-            for item in meal_info['meal']:
-                items.append(PlanItem(
-                    plan=plan,
-                    product=item['product'],
-                    day_number=day_number,
-                    day_name=day_info['name'],
-                    meal_number=meal_number,
-                    meal_name=meal_info['name'],
-                    role=item.get('role', ''),
-                    recipe_name=meal_info.get('recipe_name', ''),
-                    grams=item['grams'],
-                ))
+            for dish in meal_info['dishes']:
+                for item in dish['meal']:
+                    items.append(PlanItem(
+                        plan=plan,
+                        product=item['product'],
+                        day_number=day_number,
+                        day_name=day_info['name'],
+                        meal_number=meal_number,
+                        meal_name=meal_info['name'],
+                        role=item.get('role', ''),
+                        recipe_name=dish['recipe_name'],
+                        grams=item['grams'],
+                    ))
     PlanItem.objects.bulk_create(items)
     return plan
 
@@ -50,11 +51,17 @@ def load_plan_days(plan):
     for item in plan.items.select_related('product'):
         day_info = days.setdefault(item.day_number, {'name': item.day_name, 'meals': {}})
         meal_info = day_info['meals'].setdefault(
-            item.meal_number, {'name': item.meal_name, 'recipe_name': item.recipe_name, 'calories': 0, 'meal': []},
+            item.meal_number,
+            {'name': item.meal_name, 'recipe_name': item.recipe_name, 'calories': 0, 'dishes': {}, 'meal': []},
         )
+        # прийом може складатися з двох страв (основна й салат): продукти кожної лежать під її назвою
+        dish = meal_info['dishes'].setdefault(item.recipe_name, {'recipe_name': item.recipe_name, 'meal': []})
+        row = {'role': item.role, 'product': item.product, 'grams': item.grams}
         meal_info['calories'] += item.product.calories_for(item.grams)
-        meal_info['meal'].append({'role': item.role, 'product': item.product, 'grams': item.grams})
+        dish['meal'].append(row)
+        meal_info['meal'].append(row)
     return [
-        {'name': day_info['name'], 'day': list(day_info['meals'].values())}
+        {'name': day_info['name'],
+         'day': [{**meal_info, 'dishes': list(meal_info['dishes'].values())} for meal_info in day_info['meals'].values()]}
         for day_info in days.values()
     ]

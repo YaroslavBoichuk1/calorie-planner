@@ -2466,6 +2466,8 @@ class CatalogFileTests(SimpleTestCase):
                 self.assertEqual(sorted(mentioned), sorted(recipe['ingredients']))      # кожен рівно один раз
                 self.assertFalse(any('\n' in step for step in recipe['steps']))
                 # де починати треба заздалегідь, там рівно одна підкреслена дія; «на ніч» без підкреслення не буває
+                if recipe.get('salad'):                                 # салат додаємо лише до обіду чи вечері
+                    self.assertLessEqual(set(recipe['meals']), {'lunch', 'dinner'})
                 ahead = STEP_AHEAD.findall(' '.join(recipe['steps']))
                 self.assertEqual(len(ahead), 1 if recipe.get('ahead') else 0)
                 self.assertNotIn('на ніч', STEP_AHEAD.sub('', ' '.join(recipe['steps'])))
@@ -2574,7 +2576,7 @@ class CookingStepsTests(TestCase):
     def test_planner_shows_steps_with_the_same_grams_as_the_composition(self):
         response = self.client.get(reverse('planner'), {'calories': 2000})
         meal = response.context['view']['chosen']
-        grams = next(item['grams'] for item in meal['items'] if item['name'] == 'рис')
+        grams = next(item['grams'] for item in meal['dishes'][0]['items'] if item['name'] == 'рис')
         self.assertContains(response, '<span>Рецепт</span>')
         self.assertContains(response, f'Промий рис ({grams:.0f}\xa0г).')
         self.assertContains(response, '&lt;сіль&gt;')
@@ -2594,7 +2596,7 @@ class CookingStepsTests(TestCase):
     def test_products_are_folded_with_the_total_weight(self):
         response = self.client.get(reverse('planner'), {'calories': 2000})
         meal = response.context['view']['chosen']
-        self.assertAlmostEqual(meal['grams'], sum(item['grams'] for item in meal['items']))
+        self.assertAlmostEqual(meal['grams'], sum(item['grams'] for item in meal['dishes'][0]['items']))
         self.assertContains(response, f"разом {meal['grams']:.0f} г")
         self.assertNotRegex(response.content.decode(), r'<details class="fold[^>]* open')      # спершу все згорнуто
 
@@ -2667,6 +2669,28 @@ class CatalogPlanQualityTests(TestCase):
                 self.assertGreaterEqual(len(uses), 13)                   # з 21 прийому за тиждень
                 self.assertLessEqual(max(uses.values()), 4)
 
+    def test_salad_is_always_a_small_side_next_to_a_main_dish(self):
+        """Раніше Олів'є чи Цезар бували цілим обідом на 700–900 г. Тепер салат — 150–250 г поруч з основною стравою."""
+        salads = set(Recipe.objects.filter(is_salad=True).values_list('name', flat=True))
+        found = 0
+        for calories in (1200, 2000, 3000):
+            for variant in (0, 1, 2):
+                with self.subTest(calories=calories, variant=variant):
+                    for day in self.build(30, 30, 40, calories, variant=variant):
+                        sides = 0
+                        for meal in day['day']:
+                            main, *rest = meal['dishes']
+                            self.assertNotIn(main['recipe_name'], salads)
+                            self.assertAlmostEqual(meal_totals(meal['meal'])['calories'], meal['calories'])
+                            for side in rest:
+                                sides += 1
+                                self.assertIn(side['recipe_name'], salads)
+                                grams = sum(item['grams'] for item in side['meal'])
+                                self.assertTrue(149.9 <= grams <= 250.1, (side['recipe_name'], grams))
+                        self.assertLessEqual(sides, 1)              # два салати за день — забагато
+                        found += sides
+        self.assertGreater(found, 5)                                # і салати з раціону не зникли
+
     def test_month_builds_fast(self):
         """Перебір усіх поєднань (34×77×75 на день) складав місяць 45 с; короткі списки — менш ніж за секунду."""
         for calories in (2000, 3000):      # 3000 — з двома перекусами
@@ -2684,8 +2708,8 @@ class EngineShortlistTests(RecipeDataMixin, TestCase):
         self.water = Product.objects.create(name='вода', calories=0, proteins=0, fats=0, carbs=0)
 
     def test_heavy_portion_penalty(self):
-        self.assertEqual(planner.heaviness_penalty(400, 300, 800), 0)            # 600 г — нормально
-        self.assertAlmostEqual(planner.heaviness_penalty(400, 500, 800), planner.HEAVY_PENALTY * 2)   # 1000 г: 200 г зайвих
+        self.assertEqual(planner.heaviness_penalty(600), 0)
+        self.assertAlmostEqual(planner.heaviness_penalty(1000), planner.HEAVY_PENALTY * 2)            # 200 г зайвих
 
     def test_same_dish_but_lighter_portion_wins(self):
         """Чотири страви точно в ціль 30/30/40, одна розбавлена водою (на прийом вийшло б понад 2 кг).
@@ -2718,12 +2742,114 @@ class EngineShortlistTests(RecipeDataMixin, TestCase):
             self.make_recipe(f'Середня {index}', 30, 13, 40)
         protein_bomb = self.make_recipe('Самий білок', 100, 1, 1)
         recipes = list(Recipe.objects.prefetch_related('ingredients__product'))
-        shares = {recipe: planner.recipe_shares(recipe) for recipe in recipes}
+        shares = {(recipe,): planner.recipe_shares(recipe) for recipe in recipes}
         targets = {'protein': 0.3, 'fat': 0.3, 'carbs': 0.4}
-        options = [(recipe, sum(abs(shares[recipe][m] - t) for m, t in targets.items())) for recipe in recipes]
-        short = planner.shortlist(options, shares, {}, {})
+        options = [(dishes, sum(abs(share[m] - t) for m, t in targets.items())) for dishes, share in shares.items()]
+        short = planner.shortlist(options, shares, lambda dishes: 0)
         self.assertEqual(len(short), planner.SHORTLIST)
-        self.assertIn(protein_bomb, short)
+        self.assertIn((protein_bomb,), short)
+
+
+class SaladTests(RecipeDataMixin, TestCase):
+    """Салат — невелика порція до основної страви: підбір, заміни в адресі, сторінка й збереження."""
+
+    def setUp(self):
+        """Шість страв і два салати зі своїх продуктів (100 ккал на 100 г)."""
+        self.make_recipes()
+        greens = Product.objects.create(name='зелень', calories=100, proteins=10, fats=4, carbs=6)
+        beet = Product.objects.create(name='буряк', calories=100, proteins=5, fats=4, carbs=11)
+        self.green = self.make_salad('Зелений салат', greens)
+        self.beet = self.make_salad('Буряковий салат', beet)
+        self.main = Recipe.objects.get(name='Страва А')
+
+    def make_salad(self, name, product):
+        """Салат з одного продукту, 300 г на порцію; лише на обід і вечерю."""
+        recipe = Recipe.objects.create(name=name, is_salad=True, for_breakfast=False, steps='Наріж.')
+        RecipeIngredient.objects.create(recipe=recipe, product=product, grams=300)
+        return recipe
+
+    def lunch(self, swaps=''):
+        """Обід дня на 2000 ккал (800 ккал) із замінами → прийом."""
+        return views.build_plan_days(views.read_choices({'period': 'day', 'swaps': swaps}))[0]['day'][1]
+
+    def names(self, meal):
+        """Назви страв прийому."""
+        return [dish['recipe_name'] for dish in meal['dishes']]
+
+    def test_portions_salad_is_small_and_main_gives_the_rest(self):
+        for calories, grams in ((480, 150), (800, 200), (1600, 250)):
+            meal = planner.build_meal('Обід', calories, (self.main, self.green))
+            self.assertAlmostEqual(sum(item['grams'] for item in meal['dishes'][1]['meal']), grams)
+            self.assertAlmostEqual(meal_totals(meal['meal'])['calories'], calories)
+
+    def test_very_rich_salad_leaves_half_of_the_meal_to_the_main_dish(self):
+        rich = self.make_salad('Самий горіх', Product.objects.create(name='горіх', calories=700, proteins=20, fats=60, carbs=20))
+        meal = planner.build_meal('Обід', 800, (self.main, rich))
+        self.assertAlmostEqual(meal_totals(meal['dishes'][0]['meal'])['calories'], 400)
+
+    def test_pair_never_shares_a_noticeable_product(self):
+        chicken_salad = self.make_salad('Салат із білком', self.products['protein'])
+        pairs = planner.salad_pairs([self.main], [self.green, chicken_salad])
+        self.assertEqual(pairs, [(self.main, self.green)])
+        RecipeIngredient.objects.create(recipe=self.green, product=self.products['fat'], grams=5)     # ложка олії — не повтор
+        self.assertEqual(planner.salad_pairs([self.main], [self.green]), [(self.main, self.green)])
+
+    def test_only_salads_in_the_database_still_give_a_plan(self):
+        Recipe.objects.filter(is_salad=False).exclude(name='Сніданкова').delete()
+        self.assertEqual(len(self.build(days_count=1)[0]['day']), 3)
+
+    def test_swaps_change_main_and_salad_separately(self):
+        both = f'0.1.{self.main.pk},0.1.{self.green.pk}.1'
+        self.assertEqual(self.names(self.lunch(both)), ['Страва А', 'Зелений салат'])
+        self.assertAlmostEqual(meal_totals(self.lunch(both)['meal'])['calories'], 800)
+        self.assertEqual(self.names(self.lunch(f'0.1.{self.main.pk},0.1.0.1')), ['Страва А'])          # без салату
+        main_as_salad = f'0.1.{self.main.pk},0.1.0.1,0.1.{self.main.pk}.1'
+        self.assertEqual(self.names(self.lunch(main_as_salad))[0], 'Страва А')                         # основна салатом не стане
+
+    def test_old_link_with_a_salad_as_the_whole_meal_now_adds_it_to_a_main_dish(self):
+        names = self.names(self.lunch(f'0.1.{self.green.pk}'))
+        self.assertEqual(len(names), 2)
+        self.assertEqual(names[1], 'Зелений салат')
+
+    def test_salad_does_not_fit_breakfast(self):
+        days = views.build_plan_days(views.read_choices({'period': 'day', 'swaps': f'0.0.{self.green.pk}.1'}))
+        self.assertEqual(len(days[0]['day'][0]['dishes']), 1)
+
+    def test_swap_part_in_the_address(self):
+        raw = '0.1.12,0.1.56.1,2.1.0.1'
+        self.assertEqual(views.parse_swaps(raw), {(0, 1): 12, (0, 1, 1): 56, (2, 1, 1): 0})
+        self.assertEqual(views.format_swaps(views.parse_swaps(raw)), raw)
+        self.assertEqual(views.parse_swaps('0.1.12.2,0.1.12.1.1'), {})
+
+    def test_page_shows_both_dishes_and_buttons(self):
+        params = {'period': 'day', 'meal': '1', 'swaps': f'0.1.{self.main.pk},0.1.{self.green.pk}.1'}
+        html = self.client.get('/', params).content.decode()
+        self.assertIn('Страва А<span class="meal-salad">+ Зелений салат</span>', html)
+        self.assertIn('<span>Рецепт: Зелений салат</span>', html)
+        for text in ('Замінити страву', 'Замінити салат', 'Прибрати салат', 'Повернути, як підібрав застосунок'):
+            self.assertIn(text, html)
+        params['swaps'] = f'0.1.{self.main.pk},0.1.0.1'
+        response = self.client.get('/', params)
+        chosen = response.context['view']['chosen']
+        self.assertEqual([menu['title'] for menu in chosen['swaps']], ['Замінити страву', 'Додати салат'])
+        mains, salads = ({option['name'] for option in menu['options']} for menu in chosen['swaps'])
+        self.assertFalse(mains & {'Зелений салат', 'Буряковий салат'})
+        self.assertLessEqual(salads, {'Зелений салат', 'Буряковий салат'})
+        self.assertNotIn('Замінити салат', [menu['title'] for menu in response.context['view']['meals'][0]['swaps']])
+
+    def test_saved_plan_keeps_both_dishes(self):
+        user = make_account()
+        self.client.force_login(user)
+        swaps = f'0.1.{self.main.pk},0.1.{self.green.pk}.1'
+        self.client.post(reverse('plan_save'), {'query': f'period=day&swaps={swaps}', 'name': 'Із салатом'})
+        plan = MealPlan.objects.get(name='Із салатом')
+        from nutrition.plans import load_plan_days
+        loaded, built = load_plan_days(plan)[0]['day'][1], self.lunch(swaps)
+        self.assertEqual(self.names(loaded), ['Страва А', 'Зелений салат'])
+        self.assertAlmostEqual(loaded['calories'], 800)
+        self.assertEqual([item['grams'] for item in loaded['meal']], [item['grams'] for item in built['meal']])
+        html = self.client.get(reverse('plan_detail', args=[plan.pk]), {'meal': '1'}).content.decode()
+        self.assertIn('+ Зелений салат', html)
 
 
 class SnackTests(RecipeDataMixin, TestCase):
@@ -2794,7 +2920,7 @@ class SnackTests(RecipeDataMixin, TestCase):
         choices = read_choices({'period': 'day', 'calories': '2500'})
         request = RequestFactory().get('/', {'period': 'day', 'calories': '2500'})
         recipes = list(Recipe.objects.prefetch_related('ingredients__product'))
-        offered = [option['name'] for option in swap_options(recipes, choices, request, 0, 2, 'Перекус', set())]
+        offered = [option['name'] for option in swap_options(recipes, choices, request, (0, 2), 'Перекус', set())]
         self.assertEqual(sorted(offered), [f'Горішки {index}' for index in range(4)])
 
     def test_saved_plan_keeps_snacks(self):

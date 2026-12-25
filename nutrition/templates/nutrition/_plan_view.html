@@ -24,6 +24,7 @@
                 <div>
                     <div class="eyebrow">Склад · {{ view.chosen.name }}</div>
                     <h2 class="panel-title">{{ view.chosen.dish }}</h2>
+                    {% if view.chosen.salad %}<p class="panel-salad">+ {{ view.chosen.salad }}</p>{% endif %}
                 </div>
                 {% with m=view.chosen %}{% include 'nutrition/_swap.html' %}{% endwith %}
             </div>

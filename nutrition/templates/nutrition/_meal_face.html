@@ -5,7 +5,7 @@
     <circle cx="60" cy="60" r="46" class="plate-well"></circle>
     {% for s in m.slices %}<path d="{{ s.d }}" fill="{{ s.color }}" class="plate-food"></path>{% endfor %}
 </svg>
-<span class="meal-dish">{{ m.dish }}</span>
+<span class="meal-dish">{{ m.dish }}{% if m.salad %}<span class="meal-salad">+ {{ m.salad }}</span>{% endif %}</span>
 <span class="meal-macros num">
     {% if m.totals.cost is not None %}<span class="price-pill">{{ m.totals.cost|floatformat:2 }} грн</span>{% endif %}
     <span><span class="dot dot-protein"></span>Б {{ m.totals.protein|floatformat:0 }} г</span>
