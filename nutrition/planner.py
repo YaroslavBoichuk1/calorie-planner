@@ -233,7 +233,7 @@ def salad_shortlist(options, cost, size=SALAD_SHORTLIST):
 def choose_day_recipes(shortlists, snack_slots, meal_shares, weighted, heavy, targets, previous_day, times_used, cost):
     """Вибирає страви на кожен прийом дня → кортеж прийомів, кожен — кортеж страв.
 
-    Без перекусів перебирає всі поєднання коротких списків і бере найкраще за rank.
+    Без перекусів перебирає всі поєднання коротких списків і бере найкраще.
     З перекусами всіх поєднань забагато (15⁵ = 760 тис. на день), тож у три кроки:
     1) основні прийоми, ніби перекуси дадуть рівно ціль на свою частку калорій;
     2) перекуси — під те, чого основним бракує;
@@ -247,33 +247,41 @@ def choose_day_recipes(shortlists, snack_slots, meal_shares, weighted, heavy, ta
     yesterday = set(previous_day)
     main_slots = [slot for slot in range(len(shortlists)) if slot not in snack_slots]
 
-    def rank(day):
-        """Оцінка дня {прийом: страви}: кортежі порівнюються зліва направо, тож перші правила важливіші, а менше — краще.
-        Прийоми без страви ще не вибрані: ціль для решти береться пропорційно їхній частці калорій."""
-        protein = fat = carbs = extra = share = 0.0
-        recipes = []
-        for slot, dishes in day.items():
-            meal_protein, meal_fat, meal_carbs = weighted[slot][dishes]
-            protein += meal_protein
-            fat += meal_fat
-            carbs += meal_carbs
-            extra += cost[dishes] + heavy[slot][dishes]
-            share += meal_shares[slot]
-            recipes.extend(dishes)
-        miss = (abs(protein - targets['protein'] * share) + abs(fat - targets['fat'] * share)
-                + abs(carbs - targets['carbs'] * share))
-        salads = len(recipes) - len(day)
-        return (
-            len(recipes) - len(set(recipes)) + max(0, salads - 1),            # одна страва двічі за день або два салати
-            len(yesterday.intersection(recipes)),                             # страви, які були вчора
-            times_used.get(tuple(day[slot][0] for slot in main_slots), 0),    # такі самі основні страви вже були
-            miss + extra,                                                     # промах БЖВ + різноманітність + вага порцій
-        )
-
     def best(slots, fixed):
-        """Найкращі страви на прийоми slots, коли на решту вже вибрано fixed {прийом: страви}."""
-        combos = itertools.product(*(shortlists[slot] for slot in slots))
-        return min(({**fixed, **dict(zip(slots, combo))} for combo in combos), key=rank)
+        """Найкращі страви на прийоми slots, коли на решту вже вибрано fixed {прийом: страви}.
+
+        Оцінка дня — кортеж: порівнюється зліва направо, тож перші правила важливіші, а менше — краще.
+        Прийоми без страви ще не вибрані: ціль для решти береться пропорційно їхній частці калорій.
+        Поєднань тисячі на день, тому суми для всіх прийомів, крім останнього, рахуємо один раз на весь останній список.
+        """
+        share = sum(meal_shares[slot] for slot in [*fixed, *slots])
+        want_protein, want_fat, want_carbs = (targets[macro] * share for macro in ('protein', 'fat', 'carbs'))
+        rows = [
+            [(dishes, *weighted[slot][dishes], cost[dishes] + heavy[slot][dishes]) for dishes in shortlists[slot]]
+            for slot in slots
+        ]
+        start = [(dishes, *weighted[slot][dishes], cost[dishes] + heavy[slot][dishes]) for slot, dishes in fixed.items()]
+        choosing_mains = slots == main_slots
+        best_rank = best_combo = None
+        for first in itertools.product(*rows[:-1]):
+            chosen = [*start, *first]
+            recipes = [recipe for row in chosen for recipe in row[0]]
+            protein, fat, carbs, extra = (sum(row[column] for row in chosen) for column in range(1, 5))
+            salads = len(recipes) - len(chosen)
+            mains = tuple(row[0][0] for row in first)
+            for dishes, last_protein, last_fat, last_carbs, last_extra in rows[-1]:
+                day = [*recipes, *dishes]
+                unique = set(day)
+                rank = (
+                    len(day) - len(unique) + max(0, salads + len(dishes) - 2),           # страва двічі за день або два салати
+                    len(yesterday & unique),                                             # страви, які були вчора
+                    times_used.get((*mains, dishes[0]), 0) if choosing_mains else 0,     # такі самі основні страви вже були
+                    abs(protein + last_protein - want_protein) + abs(fat + last_fat - want_fat)
+                    + abs(carbs + last_carbs - want_carbs) + extra + last_extra,         # промах БЖВ + різноманітність + вага
+                )
+                if best_rank is None or rank < best_rank:
+                    best_rank, best_combo = rank, (*(row[0] for row in first), dishes)
+        return {**fixed, **dict(zip(slots, best_combo))}
 
     day = best(main_slots, {})
     if snack_slots:
