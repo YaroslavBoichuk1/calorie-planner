@@ -1,8 +1,11 @@
 import math
+import re
 
 from django.conf import settings
 from django.core.validators import MinValueValidator, RegexValidator
 from django.db import models
+from django.utils.html import escape
+from django.utils.safestring import mark_safe
 
 from .energy import GOALS
 
@@ -139,6 +142,10 @@ MEAL_FLAGS = {
 }
 
 
+STEP_AMOUNT = re.compile(r' ?\[([^\[\]]+)\]')   # «[рис]» у кроці приготування разом із пробілом перед ним
+STEP_AHEAD = re.compile(r'\*([^*]+)\*')          # «*Замочи квасолю на ніч*» — те, що роблять заздалегідь
+
+
 class Recipe(models.Model):
     """Страва: назва й прийоми, на які вона годиться; продукти з грамами лежать у RecipeIngredient."""
     name = models.CharField(max_length=200)
@@ -147,6 +154,12 @@ class Recipe(models.Model):
     for_dinner = models.BooleanField('Вечеря', default=True)
     # Перекус — невелика ситна страва між основними прийомами; з'являється в раціонах від 2200 ккал
     for_snack = models.BooleanField('Перекус', default=False)
+    minutes = models.PositiveSmallIntegerField('Час приготування, хв', null=True, blank=True)
+    start_ahead = models.BooleanField('Почати заздалегідь: замочити чи настояти', default=False)
+    steps = models.TextField(
+        'Як приготувати', blank=True, default='',
+        help_text='Кожен крок з нового рядка. [назва продукту] перетвориться на грами з порції людини. *Дію, яку роблять заздалегідь*, підкреслимо.',
+    )
 
     class Meta:
         ordering = ['name']
@@ -158,6 +171,28 @@ class Recipe(models.Model):
     def fits_meal(self, meal_name):
         """Чи годиться страва на прийом із такою назвою."""
         return getattr(self, MEAL_FLAGS[meal_name])
+
+    def cooking_time(self):
+        """Час приготування словами: «25 хв», «1 год 50 хв»; порожньо, якщо час не вказано."""
+        hours, minutes = divmod(self.minutes or 0, 60)
+        return ' '.join(part for part in (f'{hours} год' if hours else '', f'{minutes} хв' if minutes else '') if part)
+
+    def steps_for(self, meal):
+        """Кроки приготування з грамами саме цієї порції: «Промий рис [рис]» → «Промий рис (96 г)».
+        meal — продукти прийому [{product, grams}]. Продукту в порції нема — позначка просто зникає.
+        «*Замочи на ніч*» стає підкресленим; решту тексту екрануємо, тож інший HTML із кроків на сторінку не потрапить."""
+        amounts = {}
+        for item in meal:
+            pieces = item['product'].pieces_to_use(item['grams'])
+            # \xa0 — нерозривний пробіл: число не відірветься від «г» на новий рядок
+            amounts[item['product'].name] = f" ({item['grams']:.0f}\xa0г{f', ≈\xa0{pieces}\xa0шт' if pieces else ''})"
+        return [
+            mark_safe(STEP_AHEAD.sub(
+                r'<strong class="ahead">\1</strong>',
+                escape(STEP_AMOUNT.sub(lambda match: amounts.get(match[1], ''), line.strip())),
+            ))
+            for line in self.steps.splitlines() if line.strip()
+        ]
 
 
 class RecipeIngredient(models.Model):

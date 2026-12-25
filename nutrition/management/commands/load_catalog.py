@@ -2,7 +2,7 @@
 
 Можна запускати скільки завгодно разів: продукти й страви шукаються за назвою, тож нічого не дублюється,
 а змінене в каталозі оновлюється. Ціни продуктів не чіпаємо. Те, що додали в адмінці й чого нема в каталозі,
-лишається як є.
+лишається як є. Страви зі списку «removed_recipes» видаляються; у збережених раціонах вони лишаються.
 """
 import json
 from pathlib import Path
@@ -38,14 +38,18 @@ def load_catalog(path=CATALOG_PATH):
             missing = set(item['ingredients']) - set(products)
             if missing:
                 raise CommandError(f"«{item['name']}»: нема продуктів {sorted(missing)}")
-            flags = {flag: meal in item['meals'] for meal, flag in MEAL_FLAGS.items()}
-            recipe, created = Recipe.objects.update_or_create(name=item['name'], defaults=flags)
+            defaults = {flag: meal in item['meals'] for meal, flag in MEAL_FLAGS.items()}
+            defaults['minutes'] = item.get('minutes')
+            defaults['start_ahead'] = item.get('ahead', False)
+            defaults['steps'] = '\n'.join(item.get('steps', []))
+            recipe, created = Recipe.objects.update_or_create(name=item['name'], defaults=defaults)
             recipe.ingredients.all().delete()
             RecipeIngredient.objects.bulk_create(
                 RecipeIngredient(recipe=recipe, product=products[name], grams=grams)
                 for name, grams in item['ingredients'].items()
             )
             counts['recipes'][0 if created else 1] += 1
+        Recipe.objects.filter(name__in=catalog.get('removed_recipes', [])).delete()
     return {key: tuple(value) for key, value in counts.items()}
 
 

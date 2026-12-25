@@ -26,8 +26,10 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from . import checks, energy, login_limits, pwa_views, silpo, views
-from .models import MEAL_FLAGS, BoughtList, DailyNorm, MealPlan, PlanItem, Product, Profile, Recipe, RecipeIngredient, SilpoClient
-from . import planner
+from .models import (
+    MEAL_FLAGS, STEP_AHEAD, STEP_AMOUNT, BoughtList, DailyNorm, MealPlan, PlanItem, Product, Profile, Recipe, RecipeIngredient, SilpoClient,
+)
+from . import planner, plans
 from .management.commands.backup_db import backup_database
 from .management.commands.load_catalog import CATALOG_PATH, load_catalog
 from .planner import (
@@ -2454,6 +2456,23 @@ class CatalogFileTests(SimpleTestCase):
                 self.assertLessEqual(set(recipe['ingredients']), set(self.products))
                 self.assertTrue(all(0 < grams <= 500 for grams in recipe['ingredients'].values()))
 
+    def test_cooking_steps_mention_every_ingredient(self):
+        """Рецепт є в кожної страви: згадано кожен її продукт, і лише її продукти; є час і хоча б два кроки."""
+        for recipe in self.catalog['recipes']:
+            with self.subTest(recipe=recipe['name']):
+                self.assertGreaterEqual(len(recipe['steps']), 2)
+                self.assertTrue(5 <= recipe['minutes'] <= 240)
+                mentioned = STEP_AMOUNT.findall(' '.join(recipe['steps']))
+                self.assertEqual(sorted(mentioned), sorted(recipe['ingredients']))      # кожен рівно один раз
+                self.assertFalse(any('\n' in step for step in recipe['steps']))
+                # де починати треба заздалегідь, там рівно одна підкреслена дія; «на ніч» без підкреслення не буває
+                ahead = STEP_AHEAD.findall(' '.join(recipe['steps']))
+                self.assertEqual(len(ahead), 1 if recipe.get('ahead') else 0)
+                self.assertNotIn('на ніч', STEP_AHEAD.sub('', ' '.join(recipe['steps'])))
+
+    def test_removed_recipes_are_not_in_the_catalog(self):
+        self.assertFalse(set(self.catalog['removed_recipes']) & {recipe['name'] for recipe in self.catalog['recipes']})
+
     def test_products_have_source_search_and_color(self):
         for product in self.catalog['products']:
             with self.subTest(product=product['name']):
@@ -2504,6 +2523,22 @@ class LoadCatalogTests(TestCase):
         self.assertEqual(float(Product.objects.get(name='буряк').price), 23.5)
         self.assertTrue(Recipe.objects.filter(pk=own.pk).exists())
 
+    def test_removed_recipes_disappear_from_the_database(self):
+        removed = json.loads(CATALOG_PATH.read_text(encoding='utf-8'))['removed_recipes']
+        for name in removed:
+            Recipe.objects.create(name=name)
+        load_catalog()
+        self.assertFalse(Recipe.objects.filter(name__in=removed).exists())
+
+    def test_loads_cooking_steps(self):
+        load_catalog()
+        syrnyky = Recipe.objects.get(name='Сирники зі сметаною')
+        self.assertEqual(syrnyky.minutes, 25)
+        self.assertEqual(len(syrnyky.steps.splitlines()), 6)
+        self.assertFalse(syrnyky.start_ahead)
+        self.assertTrue(Recipe.objects.get(name='Чіа-пудинг з ягодами').start_ahead)
+        self.assertFalse(Recipe.objects.filter(steps='').exists())
+
     def test_broken_catalog_changes_nothing(self):
         broken = {'products': [], 'recipes': [{'name': 'Страва', 'meals': ['lunch'], 'ingredients': {'невідоме': 100}}]}
         with tempfile.NamedTemporaryFile('w', suffix='.json', encoding='utf-8') as file:
@@ -2512,6 +2547,72 @@ class LoadCatalogTests(TestCase):
             with self.assertRaisesMessage(CommandError, 'нема продуктів'):
                 call_command('load_catalog', path=file.name, stdout=io.StringIO())
         self.assertFalse(Recipe.objects.exists())
+
+
+class CookingStepsTests(TestCase):
+    """«Рецепт»: грами в кроках — з порції людини, у підібраному й у збереженому раціоні."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.rice = Product.objects.create(name='рис', calories=360, proteins=7, fats=1, carbs=79)
+        cls.egg = Product.objects.create(name='яйце', calories=143, proteins=12.6, fats=9.5, carbs=0.7, unit='pc', grams_per_piece=60)
+        cls.recipe = Recipe.objects.create(name='Рис із яйцем', minutes=20, steps='Промий рис [рис].\n\nДодай яйце [яйце] і <сіль>.')
+        RecipeIngredient.objects.create(recipe=cls.recipe, product=cls.rice, grams=80)
+        RecipeIngredient.objects.create(recipe=cls.recipe, product=cls.egg, grams=60)
+
+    def test_steps_use_grams_and_pieces_of_the_portion(self):
+        meal = [{'product': self.rice, 'grams': 95.6}, {'product': self.egg, 'grams': 121}]
+        self.assertEqual(self.recipe.steps_for(meal), ['Промий рис (96\xa0г).', 'Додай яйце (121\xa0г, ≈\xa02\xa0шт) і &lt;сіль&gt;.'])
+
+    def test_cooking_time_in_words(self):
+        for minutes, words in ((25, '25 хв'), (60, '1 год'), (110, '1 год 50 хв'), (None, '')):
+            self.assertEqual(Recipe(minutes=minutes).cooking_time(), words)
+
+    def test_product_missing_from_the_portion_leaves_no_brackets(self):
+        self.assertEqual(self.recipe.steps_for([{'product': self.rice, 'grams': 50}])[1], 'Додай яйце і &lt;сіль&gt;.')
+
+    def test_planner_shows_steps_with_the_same_grams_as_the_composition(self):
+        response = self.client.get(reverse('planner'), {'calories': 2000})
+        meal = response.context['view']['chosen']
+        grams = next(item['grams'] for item in meal['items'] if item['name'] == 'рис')
+        self.assertContains(response, '<span>Рецепт</span>')
+        self.assertContains(response, f'Промий рис ({grams:.0f}\xa0г).')
+        self.assertContains(response, '&lt;сіль&gt;')
+
+    def test_saved_plan_shows_steps_and_survives_removal_of_the_recipe(self):
+        user = make_account()
+        self.client.force_login(user)
+        choices = views.read_choices({'calories': '2000'})
+        plan = plans.save_plan('Мій', choices, views.build_plan_days(choices), owner=user)
+        url = reverse('plan_detail', args=[plan.pk])
+        self.assertContains(self.client.get(url), '<span>Рецепт</span>')
+        self.recipe.delete()
+        response = self.client.get(url)
+        self.assertContains(response, 'Рис із яйцем')
+        self.assertNotContains(response, '<span>Рецепт</span>')
+
+    def test_products_are_folded_with_the_total_weight(self):
+        response = self.client.get(reverse('planner'), {'calories': 2000})
+        meal = response.context['view']['chosen']
+        self.assertAlmostEqual(meal['grams'], sum(item['grams'] for item in meal['items']))
+        self.assertContains(response, f"разом {meal['grams']:.0f} г")
+        self.assertNotRegex(response.content.decode(), r'<details class="fold[^>]* open')      # спершу все згорнуто
+
+    def test_ahead_action_is_underlined_with_its_grams(self):
+        self.recipe.steps = '*Замочи рис [рис] на ніч*. <b>Звари</b>.'
+        self.assertEqual(
+            self.recipe.steps_for([{'product': self.rice, 'grams': 50}]),
+            ['<strong class="ahead">Замочи рис (50\xa0г) на ніч</strong>. &lt;b&gt;Звари&lt;/b&gt;.'],
+        )
+
+    def test_says_when_to_start_ahead(self):
+        self.assertNotContains(self.client.get(reverse('planner')), 'почни заздалегідь')
+        Recipe.objects.update(start_ahead=True)
+        self.assertContains(self.client.get(reverse('planner')), '20 хв · почни заздалегідь')
+
+    def test_dish_without_steps_has_no_cooking_block(self):
+        Recipe.objects.update(steps='')
+        self.assertNotContains(self.client.get(reverse('planner')), '<span>Рецепт</span>')
 
 
 class CatalogPlanQualityTests(TestCase):

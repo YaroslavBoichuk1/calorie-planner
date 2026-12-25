@@ -238,6 +238,21 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .swap-shares { display: flex; gap: 10px; font-size: 13px; font-weight: 600; color: var(--muted-strong); }
 .swap-shares > span { display: inline-flex; align-items: center; gap: 4px; }
 
+/* === Розгортки «Продукти» й «Рецепт» === */
+.folds { display: flex; flex-direction: column; gap: 8px; }
+.fold { border: 1px solid var(--line); border-radius: 16px; }
+.fold > summary { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 10px 16px; cursor: pointer; list-style: none; font-size: 15px; font-weight: 800; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::after { content: ""; width: 8px; height: 8px; margin: -4px 4px 0 auto; border: solid var(--ink); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.fold[open] > summary::after { transform: rotate(-135deg); margin-top: 4px; }
+.fold-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }   /* довгий час переходить на свій рядок */
+.fold-note { font-size: 13px; font-weight: 600; color: var(--muted); }
+.fold > .composition { padding: 8px 16px 18px; }
+.cooking-steps { margin: 0; padding: 4px 16px 0 38px; display: flex; flex-direction: column; gap: 12px; font-size: 15px; line-height: 1.5; max-width: 68ch; }
+.cooking-steps li::marker { font-weight: 800; }
+.cooking-steps .ahead { font-weight: 700; text-decoration: underline; text-decoration-color: #FFBFA8; text-decoration-thickness: 2px; text-underline-offset: 4px; }   /* що зробити заздалегідь */
+.cooking-note { margin: 0; padding: 12px 16px 16px; font-size: 13px; color: var(--muted); }
+
 .panel-dark[aria-label="Список покупок"] { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; }
 
 /* === Підсумок: кільце й БЖВ === */

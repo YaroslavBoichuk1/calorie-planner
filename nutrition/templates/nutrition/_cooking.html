@@ -1,0 +1,9 @@
+{% if m.cooking %}
+<details class="fold cooking">
+    <summary><span class="fold-title"><span>Рецепт</span>{% if m.cooking.time %}<span class="fold-note num">{{ m.cooking.time }}{% if m.cooking.ahead %} · почни заздалегідь{% endif %}</span>{% endif %}</span></summary>
+    <ol class="cooking-steps">
+        {% for step in m.cooking.steps %}<li>{{ step }}</li>{% endfor %}
+    </ol>
+    <p class="cooking-note">Грами вказані для сирих очищених продуктів і сухих круп. Сіль і спеції додавай до смаку.</p>
+</details>
+{% endif %}

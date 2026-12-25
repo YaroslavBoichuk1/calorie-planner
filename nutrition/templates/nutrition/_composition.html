@@ -1,6 +1,8 @@
 {% load l10n %}
+<details class="fold">
+<summary><span class="fold-title"><span>Продукти</span><span class="fold-note num">разом {{ m.grams|floatformat:0 }} г</span></span></summary>
 <ul class="composition">
-    {% for it in items %}
+    {% for it in m.items %}
     <li>
         <span class="swatch" style="background: {{ it.color }}" aria-hidden="true"></span>
         <span class="composition-body">
@@ -10,3 +12,4 @@
     </li>
     {% endfor %}
 </ul>
+</details>

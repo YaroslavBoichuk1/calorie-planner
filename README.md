@@ -16,8 +16,8 @@ and fills the cart.
 - **Meal plan for a target.** Enter calories and a macro split, or pick a preset (Balanced, More protein,
   Fewer carbs). Each day has breakfast, lunch and dinner; from 2200 kcal the app adds one snack, from 2800 kcal two,
   so that no portion grows beyond 1 kg.
-- **Real dishes, not product lists.** A catalog of 122 recipes built from 82 products. Nutrition values come from
-  USDA FoodData Central.
+- **Real dishes, not product lists.** A catalog of 120 recipes built from 82 products. Every dish has cooking steps
+  with the amounts for your own portion. Nutrition values come from USDA FoodData Central.
 - **Change anything.** "Rebuild" gives another menu for the same target; "Swap dish" lists every dish that fits the
   meal, closest to the macro target first, with search by dish name or ingredient.
 - **Daily calorie calculator.** Mifflin–St Jeor formula with activity level and goal (lose, keep, gain weight).

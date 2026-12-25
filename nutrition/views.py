@@ -173,15 +173,20 @@ def plan_view(plan_days, targets, day_index, meal_index, link):
         for index, info in enumerate(plan_days)
     ]
 
+    dishes = {meal_info.get('recipe_name') for meal_info in day}
+    recipes = {recipe.name: recipe for recipe in Recipe.objects.filter(name__in=dishes - {None, ''}).exclude(steps='')}
     meals = []
     for index, meal_info in enumerate(day):
+        recipe = recipes.get(meal_info.get('recipe_name'))
         meals.append({
             'index': index,
             'items': composition_of(meal_info['meal']),
+            'grams': sum(item['grams'] for item in meal_info['meal']),
             'name': meal_info['name'],
             'snack': meal_info['name'] in SNACKS,
             'calories': meal_info['calories'],
             'dish': dish_name(meal_info),
+            'cooking': {'time': recipe.cooking_time(), 'ahead': recipe.start_ahead, 'steps': recipe.steps_for(meal_info['meal'])} if recipe else None,
             'totals': meal_totals(meal_info['meal']),
             'slices': plate_slices(meal_info['meal']),
             'url': link(day_index, index),

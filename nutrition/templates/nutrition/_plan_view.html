@@ -27,7 +27,12 @@
                 </div>
                 {% with m=view.chosen %}{% include 'nutrition/_swap.html' %}{% endwith %}
             </div>
-            {% include 'nutrition/_composition.html' with items=view.chosen.items %}
+            {% with m=view.chosen %}
+            <div class="folds">
+                {% include 'nutrition/_composition.html' %}
+                {% include 'nutrition/_cooking.html' %}
+            </div>
+            {% endwith %}
         </section>
 
         <!-- Телефон: картка прийому розгортається й показує склад -->
@@ -36,7 +41,10 @@
             <details class="meal-fold{% if m.snack %} meal-snack{% endif %}"{% if m.selected %} open{% endif %}>
                 <summary class="meal-card">{% include 'nutrition/_meal_face.html' %}</summary>
                 <div class="meal-fold-body">
-                    {% include 'nutrition/_composition.html' with items=m.items %}
+                    <div class="folds">
+                        {% include 'nutrition/_composition.html' %}
+                        {% include 'nutrition/_cooking.html' %}
+                    </div>
                     {% include 'nutrition/_swap.html' %}
                 </div>
             </details>
