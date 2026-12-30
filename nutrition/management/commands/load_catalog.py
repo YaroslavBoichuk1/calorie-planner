@@ -10,6 +10,7 @@ from pathlib import Path
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
+from nutrition.food import GROUPS
 from nutrition.models import Product, Recipe, RecipeIngredient
 
 CATALOG_PATH = Path(__file__).resolve().parents[2] / 'data' / 'catalog.json'
@@ -25,6 +26,10 @@ def load_catalog(path=CATALOG_PATH):
         products = {}
         for item in catalog['products']:
             defaults = {field: item[field] for field in PRODUCT_FIELDS}
+            unknown = set(item.get('groups', [])) - {group.code for group in GROUPS}
+            if unknown:
+                raise CommandError(f"«{item['name']}»: невідомі групи {sorted(unknown)}")
+            defaults.update({group.field: group.code in item.get('groups', []) for group in GROUPS})
             defaults['unit'] = item.get('unit', 'g')
             defaults['grams_per_piece'] = item.get('grams_per_piece')
             product, created = Product.objects.update_or_create(name=item['name'], defaults=defaults)

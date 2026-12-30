@@ -371,6 +371,30 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
     .macro-input .macro-name { gap: 4px; font-size: 13px; }
     .macro-input .macro-name .dot { width: 8px; height: 8px; }
 }
+/* === Вподобання === */
+.food-summary { display: flex; flex-wrap: wrap; gap: 2px 16px; min-width: 0; }
+.goal-summary-value.food-summary > span { white-space: normal; overflow-wrap: anywhere; }
+.account-food { margin: 0; font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
+.account-food span { color: var(--muted); }
+.food-edit > summary { list-style: none; }
+.food-edit > summary::-webkit-details-marker { display: none; }
+.food-edit > .goal-form { padding: 18px 0 0; }
+.food-check { gap: 8px; cursor: pointer; }
+.food-check input, .food-toggle input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.food-check, .food-toggle { position: relative; }
+.food-check:has(:checked) { background: var(--ink); border-color: var(--ink); color: #FFFFFF; }
+.food-check:has(:focus-visible), .food-toggle:has(:focus-visible) { outline: 3px solid var(--protein); outline-offset: 2px; }
+.food-body { margin-top: 0; }
+.food-list { max-height: 340px; gap: 0 24px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.food-row { display: flex; align-items: center; gap: 8px; min-height: 54px; border-bottom: 1px solid var(--line); }
+.food-row[hidden] { display: none; }
+.food-name { flex: 1 1 auto; min-width: 0; font-size: 15px; font-weight: 700; }
+.food-toggle { flex: none; display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; border: 1px solid #CFCFCA; border-radius: 999px; font-size: 13px; font-weight: 700; cursor: pointer; }
+.food-ban:has(:checked), .is-covered .food-ban { background: var(--ink); border-color: var(--ink); color: #FFFFFF; }
+.food-like:has(:checked) { background: var(--accent); border-color: var(--accent); }
+.is-covered .food-toggle { opacity: 0.55; cursor: default; }
+.is-covered .food-like { visibility: hidden; }
+
 .default-submit { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); }
 
 .presets { display: flex; flex-wrap: wrap; gap: 6px; }

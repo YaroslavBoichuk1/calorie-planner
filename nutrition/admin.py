@@ -4,7 +4,8 @@ from .planner import recipe_totals
 
 class ProductAdmin(admin.ModelAdmin):
     list_display = ['name', 'calories', 'proteins', 'fats', 'carbs', 'fdc_id', 'silpo_search']
-    list_filter = ['unit']          # бічний фільтр: показати лише штучні / лише вагові
+    # бічний фільтр: штучні / вагові та групи («Без молочного»)
+    list_filter = ['unit', 'is_meat', 'is_fish', 'is_dairy', 'has_gluten', 'is_nut']
     search_fields = ['name']        # поле пошуку за назвою вгорі
 
 admin.site.register(Product, ProductAdmin)

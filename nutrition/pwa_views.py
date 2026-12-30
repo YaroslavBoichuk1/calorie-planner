@@ -27,6 +27,7 @@ PRECACHE_STATIC = [
     'nutrition/confirm.js',
     'nutrition/goal.js',
     'nutrition/swap.js',
+    'nutrition/food.js',
     'nutrition/shopping.js',
     'nutrition/pwa.js',
     'nutrition/favicon.svg',

@@ -1,5 +1,5 @@
 <!-- Ціль: калорії й пропорція БЖВ. Згорнута до одного рядка; відкрита, якщо з ціллю щось не так -->
-<details class="goal-panel" id="goal"{% if error %} open{% endif %}>
+<details class="goal-panel" id="goal"{% if error and not food_error %} open{% endif %}>
     <summary class="goal-summary">
         <span class="goal-summary-label">Ціль</span>
         <span class="goal-summary-value num"><span>{{ target_calories }} ккал ·</span> <span>Б {{ protein_pct }}% · Ж {{ fat_pct }}% · В {{ carbs_pct }}%</span></span>
@@ -12,6 +12,7 @@
         {# Enter у полі натискає першу кнопку форми — нехай це буде звичайне «скласти», а не готова пропорція #}
         <button type="submit" class="default-submit" tabindex="-1" aria-hidden="true">Скласти раціон</button>
         <input type="hidden" name="period" value="{{ period }}">
+        {% if not user.is_authenticated %}{% for key, value in food_params.items %}{% if value %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endif %}{% endfor %}{% endif %}
 
         <p class="goal-hint">Не знаєш, скільки калорій тобі потрібно? <a href="{% url 'calorie_norm' %}">Порахувати денну норму</a></p>
         <div class="goal-fields">

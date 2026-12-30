@@ -11,10 +11,13 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from . import silpo
-from .models import MAX_LIST_KEY, BoughtList, MealPlan, Profile, Recipe
+from .food import (
+    FOOD_KEYS, NotEnoughDishes, allowed_recipes, food_context, join_tokens, parse_tokens, read_food, save_food, session_food,
+)
+from .models import MAX_LIST_KEY, BoughtList, MealPlan, Product, Profile, Recipe
 from .plans import load_plan_days, save_plan
 from .planner import (
-    MEAL_SCHEDULES, MIN_DAY_CALORIES, MAX_DAY_CALORIES, SNACKS, WEEK_DAYS,
+    DAY_PERCENTAGE, MEAL_SCHEDULES, MIN_CHOICE, MIN_DAY_CALORIES, MAX_DAY_CALORIES, SNACKS, WEEK_DAYS,
     build_recipe_period, day_totals, meal_totals, period_totals, recipe_shares, recipe_totals,
     remove_salad, shopping_list, swap_meal,
 )
@@ -38,7 +41,7 @@ def parse_days_count(raw_days):
     return min(max(parse_int(raw_days, DEFAULT_DAYS), 1), MAX_DAYS)
 
 
-PLAN_KEYS = ('period', 'days', 'calories', 'protein_pct', 'fat_pct', 'carbs_pct', 'variant', 'swaps')   # параметри, що описують сам раціон
+PLAN_KEYS = ('period', 'days', 'calories', 'protein_pct', 'fat_pct', 'carbs_pct', 'variant', 'swaps', *FOOD_KEYS)   # параметри, що описують сам раціон
 SALAD_PART = 1                # у замінах «0.1.56.1»: остання одиниця — це про салат прийому, а не про основну страву
 NO_SALAD = 0                  # «0.1.0.1» — без салату
 MAX_SWAPS = 100               # більше замін в адресі не читаємо
@@ -256,8 +259,10 @@ def format_swaps(swaps):
     )
 
 
-def read_choices(data):
-    """Читає вибір користувача з параметрів адреси → словник для побудови раціону."""
+def read_choices(data, user=None):
+    """Читає вибір користувача з параметрів адреси → словник для побудови раціону.
+    user потрібен для «не їм» і «люблю»: у того, хто увійшов, вони лежать у профілі."""
+    banned, liked = read_food(data, user)
     period = data.get('period') or 'day'
     if period not in PERIODS:
         period = 'day'
@@ -276,13 +281,43 @@ def read_choices(data):
         'carbs_pct': parse_int(data.get('carbs_pct'), 40),
         'variant': min(max(parse_int(data.get('variant'), 0), 0), MAX_VARIANT),
         'swaps': parse_swaps(data.get('swaps')),
+        'banned': banned,
+        'liked': liked,
     }
+
+
+def plan_recipes(choices):
+    """Страви, з яких можна складати раціон і пропонувати заміни: усі, крім страв із забороненими продуктами."""
+    return allowed_recipes(Recipe.objects.prefetch_related('ingredients__product'), choices['banned'])
+
+
+def dishes_left(recipes, meal_name):
+    """Скільки страв (без салатів) годиться на цей прийом."""
+    return sum(1 for recipe in recipes if recipe.fits_meal(meal_name) and not recipe.is_salad)
+
+
+def food_notes(recipes, choices):
+    """Попередження, що через заборони страв лишилось мало → список речень."""
+    if not choices['banned']:
+        return []
+    notes = []
+    for meal_name in DAY_PERCENTAGE:
+        left = dishes_left(recipes, meal_name)
+        if left < MIN_CHOICE:
+            notes.append(f'{meal_name}: через заборонені продукти лишилось страв — {left}, тож вони повторюватимуться.')
+    if choices['target_calories'] >= MEAL_SCHEDULES[1][0] and not dishes_left(recipes, 'Перекус'):
+        notes.append('Перекусів без заборонених продуктів нема, тому день складено на три прийоми.')
+    return notes
 
 
 def build_plan_days(choices):
     """Будує раціон зі страв за вибором користувача → список днів {name, day}. Кидає ValueError, якщо ціль чи страви не годяться."""
     days_count = 1 if choices['period'] == 'day' else choices['days_count']
-    recipes = list(Recipe.objects.prefetch_related('ingredients__product'))
+    recipes = plan_recipes(choices)
+    if choices['banned']:
+        empty = [meal_name for meal_name in DAY_PERCENTAGE if not dishes_left(recipes, meal_name)]
+        if empty:
+            raise NotEnoughDishes(f"Без заборонених продуктів не лишилось страв на прийом: {', '.join(empty).lower()}.")
     days = build_recipe_period(
         recipes,
         days_count,
@@ -291,6 +326,7 @@ def build_plan_days(choices):
         choices['fat_pct'] / 100,
         choices['carbs_pct'] / 100,
         choices.get('variant', 0),
+        liked={int(token) for token in choices['liked'] if token.isdigit()},
     )
     by_id = {recipe.pk: recipe for recipe in recipes}
     for (day_index, meal_index, *part), recipe_id in sorted(choices.get('swaps', {}).items()):
@@ -388,18 +424,23 @@ def goal_context(choices):
     }
 
 
-def saved_goal_redirect(request):
-    """Людина увійшла, має збережену ціль і відкрила сторінку без параметрів раціону → та сама сторінка з її ціллю.
+def saved_choices_redirect(request):
+    """Сторінку відкрили без збереженого вибору людини → та сама сторінка з ним в адресі:
+    для того, хто увійшов, — ціль із профілю; для гостя — його «не їм» і «люблю» із сесії.
 
-    Так ціль потрапляє в адресу, і всі посилання (покупки, «Сільпо», збереження) бачать ті самі параметри.
+    Так вибір потрапляє в адресу, і всі посилання (покупки, «Сільпо», збереження) бачать ті самі параметри.
     """
-    if not request.user.is_authenticated or any(key in request.GET for key in PLAN_KEYS):
-        return None
-    profile = Profile.objects.filter(user=request.user).first()
-    if profile is None:
+    if request.user.is_authenticated:
+        if any(key in request.GET for key in PLAN_KEYS if key not in FOOD_KEYS):
+            return None
+        profile = Profile.objects.filter(user=request.user).first()
+        saved = profile.goal() if profile else {}
+    else:
+        saved = {} if any(key in request.GET for key in FOOD_KEYS) else session_food(request.session)
+    if not saved:
         return None
     query = request.GET.copy()
-    query.update(profile.goal())
+    query.update(saved)
     return redirect(f'{request.path}?{query.urlencode()}')
 
 
@@ -408,7 +449,7 @@ def saved_goal_redirect(request):
 def goal_save_view(request):
     """Зберігає ціль у профіль і відкриває раціон з нею. Ціль, з якої раціон не складається, не зберігаємо."""
     data = apply_preset(request.POST)
-    choices = read_choices(data)
+    choices = read_choices(data, request.user)
     query = plan_query(data)
     try:
         build_plan_days(choices)
@@ -422,17 +463,41 @@ def goal_save_view(request):
     return redirect(f"{reverse('planner')}?{query}")
 
 
+@require_POST
+def food_save_view(request):
+    """Зберігає «не їм» і «люблю» (у профіль, а гостеві — в сесію й адресу) і відкриває раціон без цих продуктів.
+    Заборони зберігаємо, навіть якщо страв бракує: сторінка сама про це скаже."""
+    known = {str(pk) for pk in Product.objects.values_list('pk', flat=True)}
+    banned = [token for token in parse_tokens(request.POST.getlist('ban')) if token in known or not token.isdigit()]
+    liked = [token for token in parse_tokens(request.POST.getlist('like')) if token in known and token not in banned]
+    save_food(request, banned, liked)
+    if request.POST.get('back') == 'account' and request.user.is_authenticated:
+        messages.success(request, 'Вподобання збережено. Раціон складатиметься з ними.')
+        return redirect('account')
+    # у того, хто увійшов, вибір живе лише в профілі, тож з адреси його прибираємо
+    in_url = not request.user.is_authenticated
+    query = plan_query(
+        QueryDict(request.POST.get('query', '')),
+        ban=join_tokens(banned) if in_url else '', like=join_tokens(liked) if in_url else '',
+        swaps='',                       # меню вже інше, старі заміни до нього не підходять
+    )
+    messages.success(request, 'Вподобання враховано в раціоні.')
+    return redirect(f"{reverse('planner')}?{query}")
+
+
 def planner_view(request):
     """Головна сторінка «Раціон»: будує раціон за параметрами з адреси й показує вибраний день і страву."""
-    if goal_redirect := saved_goal_redirect(request):
-        return goal_redirect
+    if saved_redirect := saved_choices_redirect(request):
+        return saved_redirect
     if 'preset' in request.GET:          # гість натиснув готову пропорцію → та сама адреса з її відсотками
         return redirect(f"{request.path}?{plan_query(apply_preset(request.GET))}")
-    choices = read_choices(request.GET)
+    choices = read_choices(request.GET, request.user)
     base = plan_query(request.GET)
     context = {
         **choices,
         **goal_context(choices),
+        **food_context(choices['banned'], choices['liked']),
+        'food_params': {'ban': join_tokens(choices['banned']), 'like': join_tokens(choices['liked'])},
         'period_label': PERIOD_LABELS[choices['period']],
         'period_links': [
             {'label': label, 'url': f"?{plan_query(request.GET, period=key)}", 'active': key == choices['period']}
@@ -450,6 +515,7 @@ def planner_view(request):
         plan_days = build_plan_days(choices)
     except ValueError as error:
         context['error'] = str(error)
+        context['food_error'] = isinstance(error, NotEnoughDishes)     # яку панель відкрити: «Ціль» чи «Вподобання»
         return render(request, 'nutrition/planner.html', context)
 
     def link(day_index, meal_index):
@@ -460,7 +526,8 @@ def planner_view(request):
         plan_days, targets_of(choices),
         parse_int(request.GET.get('day'), 0), parse_int(request.GET.get('meal'), 0), link,
     )
-    recipes = list(Recipe.objects.prefetch_related('ingredients__product'))
+    recipes = plan_recipes(choices)
+    context['food_notes'] = food_notes(recipes, choices)
     dishes_today = {dish['name'] for meal in view['meals'] for dish in meal['dishes']}
     for meal in view['meals']:
         meal['swaps'] = swap_menus(recipes, choices, request, view['day_index'], meal, dishes_today)
@@ -578,9 +645,9 @@ def shopping_check_view(request):
 
 def shopping_view(request):
     """Сторінка «Покупки»: список продуктів на весь раціон."""
-    if goal_redirect := saved_goal_redirect(request):
-        return goal_redirect
-    choices = read_choices(request.GET)
+    if saved_redirect := saved_choices_redirect(request):
+        return saved_redirect
+    choices = read_choices(request.GET, request.user)
     context = {**choices, 'period_label': PERIOD_LABELS[choices['period']], 'query': plan_query(request.GET)}
     try:
         plan_days = build_plan_days(choices)
@@ -609,7 +676,7 @@ def plan_save_view(request):
     if not request.user.is_authenticated:
         back = f"{reverse('planner')}?{plan_query(query)}"
         return redirect(f"{reverse('login')}?{urlencode({'next': back})}")
-    choices = read_choices(query)
+    choices = read_choices(query, request.user)
     try:
         plan_days = build_plan_days(choices)
     except ValueError:
@@ -728,7 +795,7 @@ def silpo_prices_view(request):
         return redirect(back_url)
 
     try:
-        plan_days = build_plan_days(read_choices(request.GET))
+        plan_days = build_plan_days(read_choices(request.GET, request.user))
         prices = silpo.find_prices(
             silpo.McpConnection(request.session), silpo_shopping(request, plan_days, request.GET),
             silpo_item_choices(request.GET), request.GET.get('slot', ''),
@@ -751,7 +818,7 @@ def add_plan_to_silpo_cart(request):
     query = QueryDict(request.POST.get('query', ''))
     prices_url = f"{reverse('silpo_prices')}?{query.urlencode()}"
     try:
-        plan_days = build_plan_days(read_choices(query))
+        plan_days = build_plan_days(read_choices(query, request.user))
         result = silpo.build_cart(
             silpo.McpConnection(request.session), silpo_shopping(request, plan_days, query),
             silpo_item_choices(query), query.get('slot', ''), request.session.get(silpo.ADDED_KEY),

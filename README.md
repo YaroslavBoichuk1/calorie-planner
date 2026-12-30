@@ -16,10 +16,12 @@ and fills the cart.
 - **Meal plan for a target.** Enter calories and a macro split, or pick a preset (Balanced, More protein,
   Fewer carbs). Each day has breakfast, lunch and dinner; from 2200 kcal the app adds one snack, from 2800 kcal two,
   so that no portion grows beyond 1 kg.
-- **Real dishes, not product lists.** A catalog of 120 recipes built from 82 products. Every dish has cooking steps
+- **Real dishes, not product lists.** A catalog of 128 recipes built from 82 products. Every dish has cooking steps
   with the amounts for your own portion. Nutrition values come from USDA FoodData Central.
 - **Meals people actually eat.** A salad is never the whole lunch: it comes as a 150–250 g side next to a main dish,
   at most one a day, and never with the same key ingredient as the main. It can be swapped, added or removed.
+- **Your products.** Ban a whole group (meat, fish, dairy, gluten, nuts) or any single product, and no dish with it
+  shows up in plans or swaps. Mark what you like, and it comes up more often while the macros stay close to the target.
 - **Change anything.** "Rebuild" gives another menu for the same target; "Swap dish" lists every dish that fits the
   meal, closest to the macro target first, with search by dish name or ingredient.
 - **Daily calorie calculator.** Mifflin–St Jeor formula with activity level and goal (lose, keep, gain weight).
@@ -49,7 +51,7 @@ directly, without HTTP requests.
 
 1. **Split the day.** Calories are divided between meals by a fixed schedule, e.g. 25 / 40 / 35 % for
    breakfast / lunch / dinner. Higher targets switch to a schedule with snacks.
-2. **Filter.** Each meal only gets dishes marked for it, and only those whose portion at that calorie level stays
+2. **Filter.** Dishes with a banned product are removed first. Each meal only gets dishes marked for it, and only those whose portion at that calorie level stays
    under 1 kg (500 g for a snack).
 3. **Score.** A dish's macro shares don't change when the portion is scaled, so each dish is scored once: how far
    its protein / fat / carb shares are from the target, plus penalties for a heavy portion and for repeating dishes.
@@ -102,6 +104,7 @@ config/                  Django settings and root URLs
 nutrition/
   planner.py             plan engine
   silpo.py               Silpo OAuth and MCP client
+  food.py                banned and liked products
   energy.py              daily calorie calculator (Mifflin–St Jeor)
   login_limits.py        rate limiting for login, registration and password reset
   views.py, account_views.py, norm_views.py

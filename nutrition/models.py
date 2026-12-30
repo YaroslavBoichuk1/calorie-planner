@@ -29,6 +29,13 @@ class Product(models.Model):
         'Колір', max_length=7, blank=True, validators=[RegexValidator(r'^#[0-9A-Fa-f]{6}$', 'Колір у форматі #A1B2C3.')],
     )
 
+    # Групи, від яких людина може відмовитись одним натисканням («Без молочного»); перелік груп — у food.py
+    is_meat = models.BooleanField("М'ясо", default=False)
+    is_fish = models.BooleanField('Риба й морепродукти', default=False)
+    is_dairy = models.BooleanField('Молочне', default=False)
+    has_gluten = models.BooleanField('Глютен', default=False)
+    is_nut = models.BooleanField('Горіхи', default=False)
+
     def __str__(self):
         """Назва продукту — так він показується в адмінці й списках."""
         return self.name
@@ -226,14 +233,17 @@ class BoughtList(models.Model):
 
 
 class Profile(models.Model):
-    """Збережена ціль людини: з нею відкривається раціон, коли в адресі немає своїх параметрів."""
+    """Збережена ціль людини (з нею відкривається раціон, коли в адресі немає своїх параметрів) і продукти, яких вона не їсть чи любить."""
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='profile')
-    period = models.CharField(max_length=10)
-    days = models.PositiveSmallIntegerField()
-    calories = models.IntegerField()
-    protein_pct = models.IntegerField()
-    fat_pct = models.IntegerField()
-    carbs_pct = models.IntegerField()
+    period = models.CharField(max_length=10, default='day')
+    days = models.PositiveSmallIntegerField(default=3)
+    calories = models.IntegerField(default=2000)
+    protein_pct = models.IntegerField(default=30)
+    fat_pct = models.IntegerField(default=30)
+    carbs_pct = models.IntegerField(default=40)
+    # Коди груп і id продуктів рядками: ["dairy", "12"]. Як їх читати — у food.py
+    banned = models.JSONField('Не їм', default=list, blank=True)
+    liked = models.JSONField('Люблю', default=list, blank=True)
 
     def __str__(self):
         return f'{self.user}: {self.calories} ккал'

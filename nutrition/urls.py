@@ -18,6 +18,7 @@ urlpatterns = [
     # Окремої сторінки «Ціль» більше нема: старі посилання ведуть на «Раціон» з тими самими параметрами
     path('goal/', RedirectView.as_view(pattern_name='planner', query_string=True)),
     path('goal/save/', views.goal_save_view, name='goal_save'),
+    path('food/save/', views.food_save_view, name='food_save'),
     path('shopping/', views.shopping_view, name='shopping'),
     path('shopping/check/', views.shopping_check_view, name='shopping_check'),
     path('plans/', views.plan_list_view, name='plan_list'),

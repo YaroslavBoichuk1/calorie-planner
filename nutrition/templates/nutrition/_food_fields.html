@@ -1,0 +1,36 @@
+{# Форма «Вподобання»: та сама на сторінці раціону й у профілі (in_account) #}
+<form method="post" action="{% url 'food_save' %}" class="goal-form food-form">
+    {% csrf_token %}
+    <input type="hidden" name="query" value="{{ query }}">
+    {% if in_account %}<input type="hidden" name="back" value="account">{% endif %}
+
+    <div class="goal-field">
+        <span class="field-label" id="food-groups-label">Не їм зовсім</span>
+        <div class="presets" role="group" aria-labelledby="food-groups-label">
+            {% for group in food_groups %}
+            <label class="preset food-check"><input type="checkbox" name="ban" value="{{ group.code }}" data-food-group{% if group.checked %} checked{% endif %}>{{ group.label }}</label>
+            {% endfor %}
+        </div>
+    </div>
+
+    <div class="goal-field swap-body food-body">
+        <span class="field-label">Окремі продукти</span>
+        <input type="search" class="swap-search" placeholder="Знайти продукт" aria-label="Знайти продукт" autocomplete="off" hidden>
+        <ul class="swap-list food-list">
+            {% for product in food_products %}
+            <li class="food-row" data-search="{{ product.search }}" data-groups="{{ product.groups }}">
+                <span class="food-name">{{ product.name }}</span>
+                <label class="food-toggle food-ban"><input type="checkbox" name="ban" value="{{ product.id }}" aria-label="Не їм: {{ product.name }}"{% if product.banned %} checked{% endif %}>Не їм</label>
+                <label class="food-toggle food-like"><input type="checkbox" name="like" value="{{ product.id }}" aria-label="Люблю: {{ product.name }}"{% if product.liked %} checked{% endif %}>Люблю</label>
+            </li>
+            {% endfor %}
+        </ul>
+        <p class="swap-empty" hidden></p>
+    </div>
+
+    <p class="goal-hint">Страв із продуктами «Не їм» не буде ні в раціоні, ні в замінах. Страви з тим, що любиш, траплятимуться частіше.
+        «Без молочного» прибирає й темний шоколад, а «Без глютену» — вівсянку й соєвий соус.</p>
+    <p class="goal-hint"><b>Маєш алергію?</b> Перевіряй склад на упаковці: ми знаємо лише продукти з рецептів, а не домішки й сліди алергенів у них.</p>
+    {% if not user.is_authenticated %}<p class="goal-hint"><a href="{% url 'login' %}?next={{ request.get_full_path|urlencode }}">Увійди</a>, щоб вибір зберігся в профілі, а не лише в цьому браузері.</p>{% endif %}
+    <button type="submit" class="btn btn-accent goal-submit">{% if in_account %}Зберегти{% else %}Зберегти й скласти раціон{% endif %}</button>
+</form>

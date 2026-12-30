@@ -11,6 +11,7 @@ MAX_SNACK_GRAMS = 400      # г на перекус: перекус має бу�
 HARD_MEAL_GRAMS = 1000     # г: страву, якої на прийом вийшло б більше, на цей прийом не пропонуємо взагалі
 HARD_SNACK_GRAMS = 500     # те саме для перекусу
 MIN_CHOICE = 6             # якщо легших страв на прийом менше, беремо стільки найлегших
+LIKE_BONUS = 0.05          # на скільки охочіше беремо страву з улюбленим продуктом: приблизно як за два менші вживання
 HEAVY_PENALTY = 0.01       # скільки промаху БЖВ «коштують» кожні 100 г понад MAX_MEAL_GRAMS (сильніший ламає БЖВ)
 SHORTLIST = 15             # скільки страв на прийом перебирати всіма поєднаннями (усі — надто повільно: 34×77×75)
 RICHEST = 3                # з них по стільки найбагатших на білок, жир і вуглеводи — щоб було чим урівноважити день
@@ -343,8 +344,9 @@ def remove_salad(days, day_index, meal_index):
     return True
 
 
-def build_recipe_period(recipes, days_count, day_calories, protein_pct, fat_pct, carbs_pct, variant=0):
-    """Будує раціон зі страв на days_count днів → список днів {name, day}. Кидає ValueError, якщо ціль чи страви не годяться."""
+def build_recipe_period(recipes, days_count, day_calories, protein_pct, fat_pct, carbs_pct, variant=0, liked=frozenset()):
+    """Будує раціон зі страв на days_count днів → список днів {name, day}. Кидає ValueError, якщо ціль чи страви не годяться.
+    liked — id продуктів, які людина любить: страви з ними беремо охочіше."""
     check_day_targets(day_calories, protein_pct, fat_pct, carbs_pct)
 
     # страву без калорій не масштабувати, тому беремо лише ті, де вони є
@@ -406,13 +408,18 @@ def build_recipe_period(recipes, days_count, day_calories, protein_pct, fat_pct,
         generator = random.Random(variant)
         jitter = {recipe: generator.uniform(0, VARIANT_JITTER) for recipe in sorted(facts, key=lambda recipe: recipe.pk)}
 
+    bonus = {
+        recipe: LIKE_BONUS for recipe in facts
+        if any(ingredient.product_id in liked for ingredient in recipe.ingredients.all())
+    }
+
     previous_day = ()
     times_used = {}    # скільки разів було кожне поєднання основних страв (без перекусів і салатів)
     dish_uses = {}     # скільки разів була кожна страва
 
     def variety_cost(dishes):
-        """Штраф за те, що страви вже були, і зсув варіанта."""
-        return sum(VARIETY_PENALTY * dish_uses.get(dish, 0) + jitter.get(dish, 0) for dish in dishes)
+        """Штраф за те, що страви вже були, і зсув варіанта; за улюблені продукти штраф менший."""
+        return sum(VARIETY_PENALTY * dish_uses.get(dish, 0) + jitter.get(dish, 0) - bonus.get(dish, 0) for dish in dishes)
 
     for i in range(days_count):
         shortlists = [

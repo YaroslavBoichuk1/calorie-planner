@@ -25,7 +25,7 @@ from django.test import Client, RequestFactory, SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
-from . import checks, energy, login_limits, pwa_views, silpo, views
+from . import checks, energy, food, login_limits, pwa_views, silpo, views
 from .models import (
     MEAL_FLAGS, STEP_AHEAD, STEP_AMOUNT, BoughtList, DailyNorm, MealPlan, PlanItem, Product, Profile, Recipe, RecipeIngredient, SilpoClient,
 )
@@ -2494,6 +2494,25 @@ class CatalogFileTests(SimpleTestCase):
         self.assertEqual(set(self.products) - used, set())
 
 
+class CatalogGroupTests(SimpleTestCase):
+    """Групи в каталозі: забута позначка означала б, що заборона пропустить продукт."""
+
+    def test_every_product_is_in_the_right_groups(self):
+        products = json.loads(CATALOG_PATH.read_text(encoding='utf-8'))['products']
+        got = {group.code: {item['name'] for item in products if group.code in item.get('groups', [])} for group in food.GROUPS}
+        self.assertEqual(got, {
+            'meat': {'куряче філе', 'курячі стегна', 'куряча печінка', 'філе індички', 'свинина нежирна', 'яловичина нежирна',
+                     'фарш свино-яловичий'},
+            'fish': {'минтай', 'хек', 'лосось', 'оселедець', 'скумбрія', 'тунець консервований', 'креветки'},
+            'dairy': {'бринза', 'грецький йогурт', 'йогурт', 'кефір', 'масло вершкове', 'молоко', 'моцарела', 'сир кисломолочний',
+                      'сир твердий', 'сметана', 'темний шоколад'},
+            'gluten': {'борошно', 'булгур', 'вівсянка', 'лаваш', 'паста', 'перловка', 'соєвий соус', 'хліб', 'хлібці житні'},
+            'nuts': {'арахісова паста', 'волоські горіхи', 'мигдаль'},
+        })
+        # новий продукт: додай його сюди, якщо він без груп, або вище — у групу
+        self.assertEqual(len(products), 82)
+
+
 class LoadCatalogTests(TestCase):
     """Команда load_catalog: заносить каталог, повторно — без дублів, ціни й страви з адмінки не чіпає."""
 
@@ -2748,6 +2767,200 @@ class EngineShortlistTests(RecipeDataMixin, TestCase):
         short = planner.shortlist(options, shares, lambda dishes: 0)
         self.assertEqual(len(short), planner.SHORTLIST)
         self.assertIn((protein_bomb,), short)
+
+
+class FoodPreferenceTests(TestCase):
+    """«Не їм» і «Люблю»: заборонене не з'являється ніде, улюблене трапляється частіше."""
+
+    @classmethod
+    def setUpTestData(cls):
+        load_catalog()
+        cls.ids = {name: str(pk) for name, pk in Product.objects.values_list('name', 'pk')}
+
+    def save(self, ban=(), like=(), query='', follow=False):
+        """Надсилає форму «Вподобання»."""
+        return self.client.post(reverse('food_save'), {'ban': list(ban), 'like': list(like), 'query': query}, follow=follow)
+
+    def names_in(self, response):
+        """Назви страв дня на сторінці раціону."""
+        return [dish['name'] for meal in response.context['view']['meals'] for dish in meal['dishes']]
+
+    def assertNoBanned(self, recipe_names, banned):
+        """У жодній із цих страв нема забороненого продукту."""
+        for recipe in Recipe.objects.filter(name__in=set(recipe_names)).prefetch_related('ingredients__product'):
+            for ingredient in recipe.ingredients.all():
+                self.assertFalse(food.is_banned(ingredient.product, banned), (recipe.name, ingredient.product.name))
+
+    def test_banned_products_never_appear_in_the_plan(self):
+        cases = [['meat'], ['fish'], ['dairy'], ['gluten'], ['nuts'], ['meat', 'fish'], [self.ids['яйце'], 'dairy'],
+                 [group.code for group in food.GROUPS]]
+        for banned in cases:
+            for calories in ('1200', '2000', '3000'):
+                for variant in ('0', '3'):
+                    with self.subTest(banned=banned, calories=calories, variant=variant):
+                        days = views.build_plan_days(views.read_choices({
+                            'period': 'week', 'calories': calories, 'variant': variant, 'ban': food.join_tokens(banned),
+                        }))
+                        products = {item['product'] for day in days for meal in day['day'] for item in meal['meal']}
+                        self.assertEqual([p.name for p in products if food.is_banned(p, banned)], [])
+
+    def test_swap_in_the_address_cannot_bring_a_banned_dish_back(self):
+        chicken = Recipe.objects.get(name='Гречка з куркою')
+        caesar = Recipe.objects.get(name='Цезар з куркою')
+        response = self.client.get('/', {'ban': 'meat', 'swaps': f'0.1.{chicken.pk},0.1.{caesar.pk}.1'})
+        self.assertNoBanned(self.names_in(response), ['meat'])
+
+    def test_swap_menus_offer_only_allowed_dishes(self):
+        response = self.client.get('/', {'ban': 'meat.dairy'})
+        offered = [option['name'] for meal in response.context['view']['meals'] for menu in meal['swaps'] for option in menu['options']]
+        self.assertGreater(len(offered), 20)
+        self.assertNoBanned(offered, ['meat', 'dairy'])
+
+    def test_liked_products_come_more_often_and_macros_stay_close(self):
+        salmon = self.ids['лосось']
+
+        def build(like):
+            """Чотири тижневі раціони → (скільки прийомів із лососем, найбільший промах БЖВ за тиждень у в. п.)."""
+            meals, miss = 0, 0
+            for variant in range(4):
+                days = views.build_plan_days(views.read_choices({'period': 'week', 'variant': str(variant), 'like': like}))
+                meals += sum(any(str(item['product'].pk) == salmon for item in meal['meal']) for day in days for meal in day['day'])
+                miss = max(miss, *(abs(got - want) for got, want in zip(macro_percents(period_totals(days)), (30, 30, 40))))
+            return meals, miss
+
+        usual, _ = build('')
+        liked, miss = build(salmon)
+        self.assertGreaterEqual(liked, usual * 2)
+        self.assertLess(miss, 3)
+
+    def test_ban_wins_over_like(self):
+        salmon = self.ids['лосось']
+        response = self.save(ban=[salmon], like=[salmon, self.ids['хек']])
+        self.assertIn(f'ban={salmon}&like={self.ids["хек"]}', response.url)
+
+    def test_guest_choice_lives_in_the_address_and_comes_back_from_the_session(self):
+        response = self.save(ban=['dairy', self.ids['хек']], query='calories=2500&swaps=0.1.5&period=week')
+        self.assertEqual(response.url, f"/?period=week&calories=2500&ban=dairy.{self.ids['хек']}")      # старі заміни скинуто
+        # сторінки, що не передають параметри далі (калькулятор, приватність), заборону не гублять
+        for url in ('/', '/shopping/', '/?calories=1800'):
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 302, url)
+            self.assertIn(f"ban=dairy.{self.ids['хек']}", response.url)
+        self.assertIn('calories=1800', response.url)
+        html = self.client.get('/', {'ban': 'dairy'}).content.decode()
+        self.assertIn('<input type="hidden" name="ban" value="dairy">', html)                          # форма «Ціль» теж несе її далі
+        self.save()                                                                                    # усе дозволили знову
+        self.assertEqual(self.client.get('/').status_code, 200)
+
+    def test_account_keeps_choice_in_the_profile_only(self):
+        user = make_account()
+        self.client.force_login(user)
+        response = self.save(ban=['fish'], like=[self.ids['гречка']], query='calories=2000&ban=dairy')
+        self.assertEqual(response.url, '/?calories=2000')
+        profile = Profile.objects.get(user=user)
+        self.assertEqual((profile.banned, profile.liked), (['fish'], [self.ids['гречка']]))
+        # чуже чи старе посилання заборону не обходить
+        for params in ({'calories': '2000'}, {'calories': '2000', 'ban': 'dairy'}, {'calories': '2000', 'ban': ''}):
+            response = self.client.get('/', params)
+            self.assertEqual(response.context['banned_names'], ['риба й морепродукти'])
+            self.assertNoBanned(self.names_in(response), ['fish'])
+
+    def test_account_page_has_a_preferences_card_and_saves_back_to_it(self):
+        user = make_account()
+        self.client.force_login(user)
+        html = self.client.get(reverse('account')).content.decode()
+        self.assertIn('id="food-title">Вподобання</h2>', html)
+        self.assertIn('Вибрати продукти', html)
+        response = self.client.post(reverse('food_save'), {'ban': ['nuts'], 'like': [self.ids['рис']], 'back': 'account'}, follow=True)
+        self.assertRedirects(response, reverse('account'))
+        self.assertContains(response, '<span>Не їм:</span> горіхи')
+        self.assertContains(response, '<span>Люблю:</span> рис')
+        self.assertContains(response, 'name="ban" value="nuts" data-food-group checked')
+        # гостя профіль не чекає: його повертаємо до раціону
+        self.client.logout()
+        self.assertTrue(self.client.post(reverse('food_save'), {'ban': ['nuts'], 'back': 'account'}).url.startswith('/?'))
+
+    def test_profile_ban_reaches_goal_shopping_and_saved_plan(self):
+        user = make_account()
+        Profile.objects.create(user=user, banned=['meat', 'fish'])
+        self.client.force_login(user)
+        rows = self.client.get('/shopping/', {'period': 'week'}).context['rows']
+        self.assertEqual([row['product'].name for row in rows if food.is_banned(row['product'], ['meat', 'fish'])], [])
+        self.client.post(reverse('plan_save'), {'query': 'period=week', 'name': 'Без м’яса'})
+        items = MealPlan.objects.get(owner=user).items.select_related('product')
+        self.assertEqual([item.product.name for item in items if food.is_banned(item.product, ['meat', 'fish'])], [])
+        self.client.post(reverse('goal_save'), {'calories': '2200', 'protein_pct': '30', 'fat_pct': '30', 'carbs_pct': '40'})
+        profile = Profile.objects.get(user=user)
+        self.assertEqual((profile.calories, profile.banned), (2200, ['meat', 'fish']))                 # ціль не стерла заборон
+
+    def test_silpo_gets_no_banned_products(self):
+        user = make_account()
+        Profile.objects.create(user=user, banned=['meat'])
+        self.client.force_login(user)
+        for method, url, name in (('get', reverse('silpo_prices'), 'find_prices'), ('post', reverse('silpo_cart'), 'build_cart')):
+            with patch('nutrition.views.silpo.is_connected', return_value=True), patch('nutrition.views.silpo.McpConnection'), \
+                    patch(f'nutrition.views.silpo.{name}', side_effect=silpo.SilpoError('стоп')) as call:
+                getattr(self.client, method)(url, {'period': 'week', 'query': 'period=week'})
+            products = call.call_args.args[1]
+            self.assertTrue(products)
+            self.assertEqual([product.name for product in products if product.is_meat], [])
+
+    def test_login_adds_guest_choice_to_the_profile(self):
+        user = make_account()
+        Profile.objects.create(user=user, calories=1700, banned=['fish'], liked=[self.ids['хліб']])
+        self.save(ban=['nuts', self.ids['хліб']], like=[self.ids['рис']])
+        request = RequestFactory().get('/')
+        request.user, request.session = user, self.client.session
+        food.move_session_food(request)
+        profile = Profile.objects.get(user=user)
+        self.assertEqual(profile.banned, ['fish', 'nuts', self.ids['хліб']])
+        self.assertEqual((profile.liked, profile.calories), ([self.ids['рис']], 1700))
+        self.assertNotIn(food.SESSION_KEY, request.session)
+
+    def test_registration_keeps_guest_choice(self):
+        self.save(ban=['gluten'])
+        self.client.post(reverse('register'), {
+            'email': 'new@example.com', 'password1': 'dovhyi-Parol-77', 'password2': 'dovhyi-Parol-77',
+        })
+        self.assertEqual(Profile.objects.get().banned, ['gluten'])
+
+    def test_too_many_bans_explain_which_meal_is_empty(self):
+        eggs_and_grains = [self.ids[name] for name in ('яйце', 'рис', 'пшоно', 'картопля', 'банан', 'яблуко', 'гречка', 'кукурудзяна крупа')]
+        response = self.save(ban=['dairy', 'gluten', *eggs_and_grains], follow=True)
+        self.assertTrue(response.context['food_error'])
+        self.assertContains(response, 'Без заборонених продуктів не лишилось страв на прийом: сніданок.')
+        self.assertContains(response, 'id="food" open')
+        self.assertNotContains(response, 'id="goal" open')
+
+    def test_few_dishes_give_a_warning(self):
+        self.assertNotContains(self.client.get('/', {'ban': 'fish'}), 'повторюватимуться')
+        response = self.client.get('/', {'ban': food.join_tokens(['dairy', 'gluten', self.ids['яйце']])})
+        self.assertContains(response, 'Сніданок: через заборонені продукти лишилось страв')
+
+    def test_garbage_in_the_address_or_form_is_ignored(self):
+        self.assertEqual(food.split_tokens('dairy.12.12.007.<b>.-1.²..meat.' + '9' * 20), ['meat', 'dairy', '7', '12'])
+        self.assertEqual(self.client.get('/', {'ban': '<script>.99999999', 'like': 'dairy.x'}).status_code, 200)
+        self.assertEqual(self.save(ban=['99999999', 'x'], like=['dairy']).url, '/?')
+
+    def test_panel_shows_the_choice(self):
+        response = self.client.get('/', {'ban': f"dairy.{self.ids['хек']}", 'like': self.ids['гречка']})
+        self.assertContains(response, 'Не їм: молочне, хек')
+        self.assertContains(response, 'Люблю: гречка')
+        rows = response.context['food_products']
+        self.assertEqual({row['name'] for row in rows[:2]}, {'хек', 'гречка'})                         # вибране — зверху списку
+        self.assertContains(self.client.get('/'), 'їм усе')
+
+    def test_saved_plan_is_not_touched_by_later_bans(self):
+        user = make_account()
+        self.client.force_login(user)
+        self.client.post(reverse('plan_save'), {'query': 'period=week', 'name': 'Старий'})
+        plan = MealPlan.objects.get(owner=user)
+        url = reverse('plan_detail', args=[plan.pk])
+        before, count = self.names_in(self.client.get(url)), plan.items.count()
+        self.save(ban=['meat', 'fish', 'dairy'])
+        response = self.client.get(url)
+        self.assertEqual((self.names_in(response), plan.items.count()), (before, count))
+        self.assertNotContains(response, 'заборонен')
 
 
 class SaladTests(RecipeDataMixin, TestCase):

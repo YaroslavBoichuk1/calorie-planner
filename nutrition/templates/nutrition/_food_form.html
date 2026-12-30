@@ -1,0 +1,10 @@
+<!-- Вподобання: чого людина не їсть і що любить. Згорнуто до одного рядка; відкрито, якщо через заборони не лишилось страв -->
+<details class="goal-panel" id="food"{% if food_error %} open{% endif %}>
+    <summary class="goal-summary">
+        <span class="goal-summary-label">Вподобання</span>
+        <span class="goal-summary-value food-summary">{% if banned_names %}<span>Не їм: {{ banned_names|join:", " }}</span>{% endif %}{% if liked_names %}<span>Люблю: {{ liked_names|join:", " }}</span>{% endif %}{% if not banned_names and not liked_names %}<span>їм усе</span>{% endif %}</span>
+        <span class="goal-summary-action">Змінити</span>
+    </summary>
+
+    {% include 'nutrition/_food_fields.html' %}
+</details>

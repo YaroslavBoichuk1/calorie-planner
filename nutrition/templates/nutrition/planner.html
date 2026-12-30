@@ -23,16 +23,18 @@
 </header>
 
 {% include 'nutrition/_goal_form.html' %}
+{% include 'nutrition/_food_form.html' %}
 
 {% if error %}
 <div class="error" role="alert">
     <div class="error-title">Не вдалося скласти раціон</div>
     <div class="error-text">{{ error }}</div>
-    <div class="error-text">Виправ ціль у панелі вище.</div>
+    <div class="error-text">{% if food_error %}Дозволь щось у панелі «Вподобання» вище.{% else %}Виправ ціль у панелі вище.{% endif %}</div>
 </div>
 {% else %}
 {% if variant %}<p class="variant-note num">Варіант меню № {{ variant|add:1 }} · <a href="{{ first_variant_url }}">повернути перший</a></p>{% endif %}
 {% if snack_from %}<p class="variant-note num">Від {{ snack_from }} ккал додаємо перекуси: на три прийоми порції вийшли б завеликі.</p>{% endif %}
+{% for note in food_notes %}<p class="variant-note num">{{ note }}</p>{% endfor %}
 {% include 'nutrition/_plan_view.html' %}
 {% endif %}
 {% endblock %}
@@ -40,4 +42,5 @@
 {% block scripts %}
 <script src="{% static 'nutrition/goal.js' %}" defer></script>
 <script src="{% static 'nutrition/swap.js' %}" defer></script>
+<script src="{% static 'nutrition/food.js' %}" defer></script>
 {% endblock %}

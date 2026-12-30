@@ -17,10 +17,11 @@ from .forms import (
 )
 from .models import DailyNorm
 from .norm_views import norm_plan_url
+from .food import food_context, move_session_food, read_food
 from .views import move_session_bought, safe_next_url
 
 # Коли востаннє мінявся текст сторінки «Приватність». Міняєш текст — онови дату.
-PRIVACY_UPDATED = date(2026, 11, 14)
+PRIVACY_UPDATED = date(2026, 12, 30)
 
 
 def auth_context(request, form, blocked=''):
@@ -56,6 +57,7 @@ def register_view(request):
                 login_limits.record_registration(ip)
                 login(request, user)     # дані сесії (галочки, «Сільпо») лишаються, міняється лише її ключ
                 move_session_bought(request)
+                move_session_food(request)
                 messages.success(request, 'Акаунт створено, вхід виконано.')
                 return redirect(safe_next_url(request))
     return render(request, 'nutrition/register.html', auth_context(request, form, blocked))
@@ -78,6 +80,7 @@ def login_view(request):
             login_limits.clear_login_failures(email)
             login(request, form.user)
             move_session_bought(request)
+            move_session_food(request)
             return redirect(safe_next_url(request))
         elif form.cleaned_data.get('email') and form.cleaned_data.get('password'):
             login_limits.record_login_failure(email, ip)    # пароль перевірили, і він не підійшов
@@ -136,17 +139,19 @@ class ResetConfirmView(PasswordResetConfirmView):
         response = super().form_valid(form)
         login_limits.clear_login_failures(self.user.username)    # старі невдалі спроби входу вже не важливі
         move_session_bought(self.request)
+        move_session_food(self.request)
         messages.success(self.request, 'Пароль змінено, вхід виконано.')
         return response
 
 
 @login_required
 def account_view(request):
-    """Профіль: денна норма калорій, пошта, кнопки «Вийти» й «Видалити акаунт»."""
+    """Профіль: денна норма калорій, вподобання, пошта, кнопки «Вийти» й «Видалити акаунт»."""
     norm = DailyNorm.objects.filter(user=request.user).first()
     return render(request, 'nutrition/account.html', {
         'norm': norm,
         'norm_plan_url': norm_plan_url(norm.calories, norm.goal) if norm else '',
+        **food_context(*read_food({}, request.user)),
     })
 
 

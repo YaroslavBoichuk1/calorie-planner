@@ -1,4 +1,5 @@
 {% extends 'nutrition/base.html' %}
+{% load static %}
 
 {% block title %}Профіль{% endblock %}
 
@@ -28,6 +29,18 @@
         <a class="btn btn-accent btn-wide" href="{% url 'calorie_norm' %}">Порахувати норму</a>
         {% endif %}
     </section>
+    <section class="panel" aria-labelledby="food-title">
+        <div class="auth-field">
+            <h2 class="field-label" id="food-title">Вподобання</h2>
+            {% if banned_names %}<p class="account-food"><span>Не їм:</span> {{ banned_names|join:", " }}</p>{% endif %}
+            {% if liked_names %}<p class="account-food"><span>Люблю:</span> {{ liked_names|join:", " }}</p>{% endif %}
+            {% if not banned_names and not liked_names %}<p class="field-hint">Ще не вибрано. Познач, чого не їси й що любиш, і раціон складатиметься під тебе.</p>{% endif %}
+        </div>
+        <details class="food-edit">
+            <summary class="btn btn-ghost btn-wide">{% if banned_names or liked_names %}Змінити{% else %}Вибрати продукти{% endif %}</summary>
+            {% include 'nutrition/_food_fields.html' with in_account=True %}
+        </details>
+    </section>
     <section class="panel">
         <div class="auth-field">
             <div class="field-label">Пошта</div>
@@ -44,4 +57,9 @@
         <a href="{% url 'delete_account' %}" class="link-danger">Видалити акаунт</a>
     </p>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{% static 'nutrition/swap.js' %}" defer></script>
+<script src="{% static 'nutrition/food.js' %}" defer></script>
 {% endblock %}

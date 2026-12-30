@@ -2,7 +2,7 @@
 // Без JavaScript ці підказки оновлюються після натискання «Скласти раціон».
 document.addEventListener('input', (event) => {
     const form = event.target.closest('.goal-form');
-    if (!form) return;
+    if (!form || form.matches('.food-form')) return;     // «Вподобання» виглядають так само, але полів цілі там нема
 
     const calories = Number(form.querySelector('[data-goal-calories]').value) || 0;
     let sum = 0;
